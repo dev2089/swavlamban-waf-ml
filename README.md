@@ -1,222 +1,71 @@
 # Swavlamban WAF ML
 
-A machine learning solution for Web Application Firewall (WAF) detection and analysis using Swavlamban framework.
+ML-integrated open-source WAF for **Swavlamban 2025 Hackathon Challenge 3**.
 
-## Overview
+## Current candidate
+Branch: `phase10-final`.
 
-This project implements machine learning models for Web Application Firewall (WAF) detection, utilizing the Swavlamban framework to identify and classify security threats in web traffic.
+The latest clean-checkout GitHub Actions release run executed the full Phase 10 gate successfully, including regression tests, compilation, WAF tooling, gateway startup, TLS evidence, open-source WAF enforcement, rule replay, bounded load testing, dashboard/demo evidence, audit manifest generation, binary artifact generation, and portable handoff packaging.
 
-## Prerequisites
+The exact run and commit must be treated as the source of truth. The master exam currently records **95/95 regression tests passing** and a **100% Phase 10 release-gate result** for its defined checks.
 
-Before you begin, ensure you have the following installed:
+## Architecture
 
-- Python 3.8 or higher
-- pip (Python package manager)
-- Git
-- Virtual environment tool (venv or conda)
+```text
+Client
+  -> nginx + ModSecurity
+  -> Swavlamban WAF gateway
+  -> feature extraction + rules + ML + behavioural analysis
+  -> decision
+  -> protected upstream when allowed
 
-## Installation
+Decision telemetry
+  -> bounded asynchronous dispatcher
+  -> server-side persistence / metrics
+  -> authenticated operator dashboard
 
-### 1. Clone the Repository
+Reviewed feedback
+  -> baseline/drift/challenger evaluation
+  -> explicitly promoted model/rule versions
+```
+
+The request path is designed so the critical security decision does not require a synchronous database write.
+
+## Read-first continuation
+
+1. `WAF_PROJECT_STATE.json`
+2. `handoff/START_HERE.md`
+3. `handoff/PHASE10_FINAL_STATUS.md`
+4. `handoff/PHASE10_EXECUTION_LEDGER.md`
+5. `phase10_master_exam_result.json`
+6. `phase10_demo_evidence.json`
+7. `phase10_tls_evidence.json`
+8. `phase10_waf_enforcement_evidence.json`
+9. `phase10_rule_replay_evidence.json`
+10. `phase10_load_evidence.json`
+
+## Reproduce
 
 ```bash
-git clone https://github.com/dev2089/swavlamban-waf-ml.git
-cd swavlamban-waf-ml
+python -m pytest -q
+python -m compileall -q waf tests scripts
+python scripts/phase10_demo.py
+python scripts/phase10_rule_replay.py
+python scripts/phase10_tls_e2e.py
+python scripts/phase10_master_exam.py
 ```
 
-### 2. Create a Virtual Environment
+For process-level open-source WAF enforcement, use the documented nginx/ModSecurity test harness in `scripts/phase10_waf_enforcement_e2e.py`.
 
-**Using venv:**
-```bash
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-```
+## Evidence boundaries
 
-**Using conda:**
-```bash
-conda create -n swavlamban-waf-ml python=3.8
-conda activate swavlamban-waf-ml
-```
+The repository deliberately does **not** claim:
 
-### 3. Install Dependencies
+- public certificate issuance or rotation
+- public Internet HTTPS verification
+- physical Internet-scale distributed capacity
+- field accuracy from the synthetic evaluation corpus
 
-```bash
-pip install -r requirements.txt
-```
+The bounded local load evidence reports measured throughput/latency only for the tested environment. Million-request capacity is an architecture/scaling target, not a fabricated benchmark result.
 
-## Configuration
-
-1. Create a `.env` file in the project root (if needed):
-```bash
-cp .env.example .env
-```
-
-2. Update the `.env` file with your configuration parameters:
-```
-LOG_LEVEL=INFO
-DATA_PATH=./data
-MODEL_PATH=./models
-```
-
-## Usage
-
-### Running the Application
-
-```bash
-python main.py
-```
-
-### Running with Configuration
-
-```bash
-python main.py --config config.yaml --log-level DEBUG
-```
-
-### Running Tests
-
-```bash
-python -m pytest tests/
-```
-
-### Running with Coverage
-
-```bash
-python -m pytest tests/ --cov=src --cov-report=html
-```
-
-## Project Structure
-
-```
-swavlamban-waf-ml/
-├── README.md
-├── requirements.txt
-├── setup.py
-├── .env.example
-├── src/
-│   ├── __init__.py
-│   ├── main.py
-│   ├── models/
-│   │   ├── __init__.py
-│   │   └── waf_detector.py
-│   ├── data/
-│   │   ├── __init__.py
-│   │   └── loader.py
-│   └── utils/
-│       ├── __init__.py
-│       └── helpers.py
-├── tests/
-│   ├── __init__.py
-│   ├── test_models.py
-│   └── test_data.py
-├── data/
-│   ├── raw/
-│   └── processed/
-└── models/
-```
-
-## Training Models
-
-To train the WAF ML models:
-
-```bash
-python src/train.py --data data/processed --output models/
-```
-
-### Training Options
-
-- `--data`: Path to processed training data
-- `--output`: Output directory for trained models
-- `--epochs`: Number of training epochs (default: 100)
-- `--batch-size`: Batch size for training (default: 32)
-- `--validation-split`: Validation data split ratio (default: 0.2)
-
-## Making Predictions
-
-To use trained models for predictions:
-
-```bash
-python src/predict.py --model models/waf_model.pkl --input data/test_data.csv
-```
-
-## Data Format
-
-Input data should be in CSV format with the following structure:
-
-```
-feature_1,feature_2,feature_3,...,feature_n,label
-value1,value2,value3,...,valuen,attack_type
-```
-
-Supported attack types:
-- SQL_INJECTION
-- XSS
-- DDOS
-- NORMAL
-- BRUTE_FORCE
-
-## Troubleshooting
-
-### Common Issues
-
-**Issue: Module not found error**
-```bash
-# Solution: Ensure virtual environment is activated and dependencies installed
-pip install -r requirements.txt
-```
-
-**Issue: Port already in use**
-```bash
-# Solution: Change the port in configuration or kill the process using the port
-```
-
-**Issue: Data not found**
-```bash
-# Solution: Ensure data files are in the correct directory (./data/)
-```
-
-## Performance Metrics
-
-The models are evaluated using:
-
-- **Accuracy**: Overall classification accuracy
-- **Precision**: True positive rate among predicted positives
-- **Recall**: True positive rate among actual positives
-- **F1-Score**: Harmonic mean of precision and recall
-- **ROC-AUC**: Area under the receiver operating characteristic curve
-
-## Contributing
-
-We welcome contributions! Please follow these steps:
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-## License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Support
-
-For issues, questions, or suggestions, please:
-
-- Open an issue on [GitHub Issues](https://github.com/dev2089/swavlamban-waf-ml/issues)
-- Contact the maintainers
-
-## Authors
-
-- dev2089
-
-## Changelog
-
-### [1.0.0] - 2025-12-25
-- Initial release
-- Basic WAF ML detection model
-- Training and prediction modules
-- Comprehensive documentation
-
----
-
-**Last Updated**: 2025-12-25
+The final handoff package preserves measured results, simulated data boundaries, design projections, external constraints, claim ledger and negative-evidence register separately.

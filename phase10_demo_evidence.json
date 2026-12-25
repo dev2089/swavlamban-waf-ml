@@ -1,0 +1,14 @@
+{
+  "benchmark":{"requests":500,"mean_ms":8.709,"max_ms":21.8355,"boundary":"in-process API timing; excludes Internet-scale network/distributed load; timing varies with local runtime load"},
+  "health":{"phase":10,"pipeline_version":"phase3","security_config_valid":true,"service":"swavlamban-waf-api","status":"healthy"},
+  "phase":10,
+  "privacy":{"raw_headers_retained":false,"raw_payload_retained":false,"raw_query_retained":false},
+  "scenarios":[
+    {"blocked":false,"case":"benign","decision":"allow","risk_score":0.004224,"status":200},
+    {"blocked":true,"case":"sql","decision":"block","risk_score":1.0,"status":200},
+    {"blocked":true,"case":"xss","decision":"block","risk_score":1.0,"status":200},
+    {"blocked":true,"case":"command_variant","decision":"block","risk_score":1.0,"status":200}
+  ],
+  "stats":{"active_rules":0,"blocked_requests":3,"detection_rate":0.005952,"total_requests":504,"total_threats":3},
+  "generated_from":"latest local Phase 10 deterministic master-gate run"
+}

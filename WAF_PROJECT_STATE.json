@@ -1,0 +1,45 @@
+{
+  "project": "swavlamban-waf-ml",
+  "challenge": "Challenge 3 - ML-integrated open-source WAF",
+  "current_phase": 10,
+  "phase_status": "COMPLETENESS_FIX_UNDER_FINAL_CI_VALIDATION",
+  "phase_score": null,
+  "cutoff": 100.0,
+  "critical_defects": null,
+  "authoritative_branch": "phase10-final",
+  "candidate_branch_under_validation": "phase10-completeness-fix",
+  "release_candidate_commit": "see exact phase10-final branch tip and CI artifacts/final_commit_sha.txt after final green gate",
+  "overall_status": "PHASE10_RELEASE_CANDIDATE_BEING_STRENGTHENED_FOR_OFFICIAL_SEMI_SUPERVISED_AND_OUTBOUND_REQUIREMENTS",
+  "verified_prior_ci": {
+    "run_id": 35269148465,
+    "run_number": 93,
+    "job_id": 105363774420,
+    "commit": "8c0209b9620f989db280a24985458ad986bc21ec",
+    "conclusion": "success"
+  },
+  "current_completeness_delta": {
+    "semi_supervised": "SelfTrainingClassifier-based detector with 30% labeled seed and 70% unlabeled training rows",
+    "outbound_response": "OneClassSVM outbound response detector at gateway response boundary with http-response-v1 schema",
+    "master_exam": "outbound E2E is now a required acceptance check",
+    "audit": "comprehensive current-state traceability/claim/negative-evidence generator"
+  },
+  "live_supabase_project": "smpmvabjafmrutdhbfbl",
+  "live_supabase_name": "supabase-pink-village",
+  "database_status": "ACTIVE_HEALTHY; Phase 10 schema/RLS/privilege evidence preserved",
+  "important_boundaries": [
+    "public certificate issuance/rotation and public HTTPS verification are external",
+    "Internet-scale distributed load/failure validation is not claimed",
+    "synthetic ML metrics are not field-traffic accuracy",
+    "venue-specific deployment and submission upload remain external operations"
+  ],
+  "handoff_entrypoints": [
+    "handoff/START_HERE.md",
+    "handoff/PHASE10_FINAL_STATUS.md",
+    "handoff/PHASE10_REQUIREMENT_TRACEABILITY.json",
+    "handoff/PHASE10_PRODUCTION_READINESS.json",
+    "handoff/PHASE10_CLAIM_LEDGER.json",
+    "handoff/PHASE10_NEGATIVE_EVIDENCE.md",
+    "state/phase10_ledger.sql"
+  ],
+  "history_rule": "Preserve all earlier phase evidence and every failure/remediation cycle; never rewrite historical evidence into current metrics."
+}
