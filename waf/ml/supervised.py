@@ -3,15 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from sklearn.ensemble import HistGradientBoostingClassifier
-
+from sklearn.ensemble import GradientBoostingClassifier
 from waf.core.models import DetectionSignal, FeatureVector, RequestEnvelope
 
 
 @dataclass(slots=True)
 class SupervisedDetector:
     feature_names: tuple[str, ...]
-    model: HistGradientBoostingClassifier
+    model: GradientBoostingClassifier
     dataset_version: str
     name: str = "supervised-v1"
 
@@ -23,11 +22,10 @@ class SupervisedDetector:
         feature_names: tuple[str, ...],
         dataset_version: str,
     ) -> "SupervisedDetector":
-        model = HistGradientBoostingClassifier(
-            learning_rate=0.08,
-            max_depth=6,
-            max_iter=180,
-            min_samples_leaf=8,
+        model = GradientBoostingClassifier(
+            learning_rate=0.10,
+            max_depth=4,
+            n_estimators=80,
             random_state=42,
         )
         model.fit(np.asarray(X, dtype=float), np.asarray(y, dtype=int))

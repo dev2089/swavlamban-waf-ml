@@ -1,0 +1,19 @@
+{
+  "inbound_attacks_total": 20,
+  "inbound_attacks_blocked": 20,
+  "inbound_block_rate_pct": 100.0,
+  "benign_total": 6,
+  "benign_false_positives": 0,
+  "benign_fpr_pct": 0.0,
+  "outbound_total": 6,
+  "outbound_correct": 6,
+  "outbound_accuracy_pct": 100.0,
+  "steady_state_samples": 200,
+  "latency_p50_ms": 4.273,
+  "latency_p95_ms": 8.724,
+  "latency_p99_ms": 12.613,
+  "latency_max_ms": 14.11,
+  "throughput_rps": 204.0,
+  "behaviour_active_sources_after_5000_unique_ips": 4096,
+  "behaviour_max_sources_cap": 4096
+}

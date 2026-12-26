@@ -13,7 +13,7 @@ _METHODS = {"GET": 1, "HEAD": 2, "POST": 3, "PUT": 4, "PATCH": 5, "DELETE": 6, "
 _SQL = re.compile(r"\b(select|union|insert|update|delete|drop|alter|create)\b", re.I)
 _XSS = re.compile(r"<\s*script\b|javascript\s*:|on(?:error|load|click)\s*=", re.I)
 _TRAVERSAL = re.compile(r"(?:\.\./|\.\.\\)", re.I)
-_COMMAND = re.compile(r"(?:;\s*(?:cat|id|uname|curl|wget|bash|sh)\b|\$\(|`[^`]+`|&&|\|\|)", re.I)
+_COMMAND = re.compile(r"(?:(?:;|\||&&|\|\|)\s*(?:cat|id|uname|whoami|curl|wget|bash|sh|nc|python|perl|php)\b|\$\([^)]{1,128}\)|`(?:cat|id|uname|whoami|ls|curl|wget|bash|sh|nc|python|perl|php)\b[^`]{0,128}`)", re.I)
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _PERCENT = re.compile(r"%[0-9A-Fa-f]{2}")
 _BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")

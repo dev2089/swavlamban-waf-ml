@@ -92,6 +92,8 @@ def validate_production_config(config: SecurityConfig) -> list[str]:
             findings.append("SUPABASE_SERVICE_ROLE_KEY is required for server-side database access")
         if not config.allowed_origins or "*" in config.allowed_origins:
             findings.append("WAF_CORS_ORIGINS must explicitly allow trusted origins; wildcard is forbidden")
+        elif any(not origin.startswith("https://") for origin in config.allowed_origins):
+            findings.append("WAF_CORS_ORIGINS entries must use https:// in production")
         if config.token_ttl_seconds > 3600 or config.token_ttl_seconds < 60:
             findings.append("WAF_TOKEN_TTL_SECONDS must be between 60 and 3600 seconds")
     return findings

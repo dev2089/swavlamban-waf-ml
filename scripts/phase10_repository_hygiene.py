@@ -28,7 +28,7 @@ def main() -> int:
     app = (ROOT / "app.py").read_text(encoding="utf-8")
     if "from flask import" in app or "dashboard_data" in app or "Potential Attack Vector" in app:
         failures.append("app.py still contains the legacy Flask/demo application")
-    if "from waf.api.production_api import app" not in app:
+    if "from waf.api.production_api import create_app" not in app:
         failures.append("app.py does not delegate to the canonical FastAPI application")
 
     main_py = (ROOT / "main.py").read_text(encoding="utf-8")
