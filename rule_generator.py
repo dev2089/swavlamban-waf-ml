@@ -6,11 +6,12 @@ based on machine learning analysis and security best practices.
 """
 
 import json
+import re
 import logging
 from typing import Dict, List, Tuple, Any, Optional
 from enum import Enum
 from dataclasses import dataclass, asdict
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 
 
@@ -68,9 +69,9 @@ class SecurityRule:
         if self.metadata is None:
             self.metadata = {}
         if not self.created_at:
-            self.created_at = datetime.utcnow().isoformat()
+            self.created_at = datetime.now(timezone.utc).isoformat()
         if not self.last_modified:
-            self.last_modified = datetime.utcnow().isoformat()
+            self.last_modified = datetime.now(timezone.utc).isoformat()
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert rule to dictionary format."""
@@ -109,7 +110,7 @@ class RuleGenerator:
             Unique rule ID
         """
         content = f"{rule_type}:{pattern}"
-        hash_digest = hashlib.md5(content.encode()).hexdigest()[:8]
+        hash_digest = hashlib.sha256(content.encode()).hexdigest()[:16]
         return f"RULE-{rule_type.upper()}-{hash_digest}"
 
     def analyze_threat_pattern(self, pattern: str, attack_vectors: List[str]) -> Tuple[ThreatLevel, float]:
@@ -340,6 +341,13 @@ class RuleGenerator:
         
         return all_rules
 
+    @staticmethod
+    def _validate_regex(pattern: str) -> str:
+        if not pattern or len(pattern) > 512:
+            raise ValueError('custom regex pattern must be 1..512 chars')
+        re.compile(pattern)
+        return pattern
+
     def generate_custom_rule(
         self,
         name: str,
@@ -363,6 +371,7 @@ class RuleGenerator:
         Returns:
             Generated custom rule
         """
+        self._validate_regex(pattern)
         if tags is None:
             tags = ["custom"]
         

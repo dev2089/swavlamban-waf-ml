@@ -8,19 +8,41 @@ path has no synchronous database dependency.
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
+import ipaddress
+import logging
 import os
 import time
-import uuid
-from collections import deque
-from dataclasses import dataclass, field
 from typing import Deque
+import uuid
 
+import aiohttp
 from aiohttp import ClientSession, ClientTimeout, web
 
 from waf.core.config import WAFConfig
 from waf.core.models import Decision, RequestEnvelope
 from waf.edge.pipeline import EdgeWAF
 from waf.storage.production import MemorySecurityStore
+
+logger = logging.getLogger("swavlamban.waf.gateway")
+
+_STATIC_HOP_BY_HOP = frozenset({
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+    "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length",
+})
+
+
+def _parse_trusted_networks(raw: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for item in raw.split(","):
+        token = item.strip()
+        if not token:
+            continue
+        if token == "*":
+            raise ValueError("wildcard '*' is forbidden in WAF_TRUSTED_PROXIES")
+        networks.append(ipaddress.ip_network(token, strict=False))
+    return tuple(networks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +54,11 @@ class GatewayConfig:
     max_body_bytes: int = 1_048_576
     max_response_bytes: int = 10_485_760
     rate_limit_per_minute: int = 120
+    trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = field(
+        default_factory=lambda: _parse_trusted_networks("127.0.0.1,::1")
+    )
+    outbound_action: str = "block"
+    outbound_block_threshold: float = 0.90
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "GatewayConfig":
@@ -39,6 +66,9 @@ class GatewayConfig:
         upstream = e.get("WAF_UPSTREAM_URL", "http://127.0.0.1:9000").rstrip("/")
         if not upstream.startswith(("http://", "https://")):
             raise ValueError("WAF_UPSTREAM_URL must use http:// or https://")
+        outbound_action = e.get("WAF_OUTBOUND_ACTION", "block").strip().lower()
+        if outbound_action not in {"block", "alert"}:
+            raise ValueError("WAF_OUTBOUND_ACTION must be 'block' or 'alert'")
         values = {
             "upstream_url": upstream,
             "listen_host": e.get("WAF_GATEWAY_HOST", "127.0.0.1"),
@@ -47,6 +77,9 @@ class GatewayConfig:
             "max_body_bytes": int(e.get("WAF_MAX_BODY_BYTES", "1048576")),
             "max_response_bytes": int(e.get("WAF_MAX_RESPONSE_BYTES", "10485760")),
             "rate_limit_per_minute": int(e.get("WAF_RATE_LIMIT_PER_MINUTE", "120")),
+            "trusted_proxies": _parse_trusted_networks(e.get("WAF_TRUSTED_PROXIES", "127.0.0.1,::1")),
+            "outbound_action": outbound_action,
+            "outbound_block_threshold": float(e.get("WAF_OUTBOUND_BLOCK_THRESHOLD", "0.90")),
         }
         if not 1 <= values["listen_port"] <= 65535:
             raise ValueError("WAF_GATEWAY_PORT must be in [1, 65535]")
@@ -63,22 +96,38 @@ class GatewayConfig:
 class _RateLimiter:
     limit: int
     window_seconds: float = 60.0
-    buckets: dict[str, Deque[float]] = field(default_factory=dict)
+    max_buckets: int = 4096
+    buckets: OrderedDict[str, Deque[float]] = field(default_factory=OrderedDict)
 
     def allow(self, key: str, now: float | None = None) -> bool:
         current = time.monotonic() if now is None else now
-        q = self.buckets.setdefault(key, deque())
+        q = self.buckets.get(key)
+        if q is None:
+            q = deque()
+            self.buckets[key] = q
+        else:
+            self.buckets.move_to_end(key)
         cutoff = current - self.window_seconds
         while q and q[0] <= cutoff:
             q.popleft()
         if len(q) >= self.limit:
             return False
         q.append(current)
-        if len(self.buckets) > 4096:
-            stale = [k for k, values in self.buckets.items() if not values or values[-1] <= cutoff]
-            for k in stale[:1024]:
-                self.buckets.pop(k, None)
+        while len(self.buckets) > self.max_buckets:
+            self.buckets.popitem(last=False)
         return True
+
+
+def _strip_hop_by_hop(headers: dict[str, str] | aiohttp.CIMultiDictProxy) -> dict[str, str]:
+    dynamic_hop: set[str] = set()
+    for k, v in headers.items():
+        if k.lower() == "connection":
+            for token in v.split(","):
+                cleaned = token.strip().lower()
+                if cleaned:
+                    dynamic_hop.add(cleaned)
+    blocked = _STATIC_HOP_BY_HOP | dynamic_hop
+    return {k: v for k, v in headers.items() if k.lower() not in blocked}
 
 
 class WAFGateway:
@@ -96,12 +145,30 @@ class WAFGateway:
 
     async def cleanup(self, app: web.Application) -> None:
         if self._session is not None:
-            await self._session.close()
-            self._session = None
+            try:
+                await self._session.close()
+            except Exception:
+                logger.exception("Error closing gateway HTTP session during cleanup")
+            finally:
+                self._session = None
 
-    @staticmethod
-    def _source_ip(request: web.Request) -> str:
-        return request.headers.get("X-WAF-Source-IP") or request.remote or "unknown"
+    def _is_trusted_proxy(self, remote: str) -> bool:
+        try:
+            ip = ipaddress.ip_address(remote)
+        except ValueError:
+            return False
+        return any(ip in net for net in self.config.trusted_proxies)
+
+    def _source_ip(self, request: web.Request) -> str:
+        remote = request.remote or "unknown"
+        forwarded = request.headers.get("X-WAF-Source-IP")
+        if forwarded and self._is_trusted_proxy(remote):
+            candidate = forwarded.strip()
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                logger.warning("Ignoring malformed X-WAF-Source-IP header from trusted proxy %s", remote)
+        return remote
 
     @staticmethod
     def _request_id(request: web.Request) -> str:
@@ -116,6 +183,7 @@ class WAFGateway:
             "service": "swavlamban-waf-gateway",
             "upstream_configured": bool(self.config.upstream_url),
             "rate_limit_per_minute": self.config.rate_limit_per_minute,
+            "outbound_action": self.config.outbound_action,
         })
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
@@ -123,7 +191,15 @@ class WAFGateway:
         if not self._rate.allow(source_ip):
             return web.json_response({"error": "rate limit exceeded"}, status=429)
 
-        body = await request.content.read(self.config.max_body_bytes + 1)
+        raw_qs = request.rel_url.raw_path_qs
+        if raw_qs.startswith("//") or "\\" in raw_qs or "\r" in raw_qs or "\n" in raw_qs:
+            return web.json_response({"error": "malformed request target"}, status=400)
+
+        try:
+            body = await request.content.read(self.config.max_body_bytes + 1)
+        except (aiohttp.ClientConnectionResetError, ConnectionResetError):
+            return web.json_response({"error": "client disconnected"}, status=499)
+
         if len(body) > self.config.max_body_bytes:
             return web.json_response({"error": "request body exceeds configured limit"}, status=413)
 
@@ -141,7 +217,7 @@ class WAFGateway:
             timestamp=time.time(),
         )
         try:
-            result = self.waf.analyze(envelope)
+            result = await asyncio.to_thread(self.waf.analyze, envelope)
         except ValueError:
             return web.json_response({"error": "invalid security input", "request_id": rid}, status=400)
 
@@ -152,7 +228,17 @@ class WAFGateway:
             "risk_score": result.risk_score,
             "blocked": result.decision is Decision.BLOCK,
         }
-        self.store.record_decision(request_id=rid, source_ip=source_ip, method=request.method, uri=request.rel_url.path_qs, result=safe_summary)
+        try:
+            # Privacy boundary: pass path only (never raw query string)
+            self.store.record_decision(
+                request_id=rid,
+                source_ip=source_ip,
+                method=request.method,
+                uri=request.rel_url.path,
+                result=safe_summary,
+            )
+        except Exception:
+            logger.exception("Failed to record gateway decision for request %s", rid)
 
         if result.decision is Decision.BLOCK:
             return web.json_response({
@@ -172,12 +258,8 @@ class WAFGateway:
         if self._session is None:
             return web.json_response({"error": "gateway not ready"}, status=503)
 
-        target = self.config.upstream_url + request.rel_url.raw_path_qs
-        hop_by_hop = {
-            "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-            "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length",
-        }
-        forwarded_headers = {k: v for k, v in request.headers.items() if k.lower() not in hop_by_hop}
+        target = self.config.upstream_url.rstrip("/") + (raw_qs if raw_qs.startswith("/") else "/" + raw_qs)
+        forwarded_headers = _strip_hop_by_hop(request.headers)
         forwarded_headers["X-Swavalamban-WAF-Decision"] = result.decision.value
         forwarded_headers["X-Swavalamban-WAF-Risk"] = f"{result.risk_score:.6f}"
         forwarded_headers["X-Swavalamban-WAF-Request-ID"] = rid
@@ -186,25 +268,56 @@ class WAFGateway:
         try:
             async with self._session.request(request.method, target, data=body, headers=forwarded_headers) as upstream:
                 payload = await upstream.content.read(self.config.max_response_bytes + 1)
-                if len(payload) > self.config.max_response_bytes:
-                    return web.json_response({"error": "upstream response exceeds configured limit", "request_id": rid}, status=502)
-                outbound = self.waf.inspect_response(upstream.status, dict(upstream.headers), payload)
-                response_headers = {
-                    k: v for k, v in upstream.headers.items() if k.lower() not in hop_by_hop
-                }
-                response_headers.update({
-                    "X-Swavalamban-WAF-Decision": result.decision.value,
-                    "X-Swavalamban-WAF-Risk": f"{result.risk_score:.6f}",
-                    "X-Swavalamban-WAF-Request-ID": rid,
-                    "X-Swavalamban-WAF-Outbound-Risk": f"{outbound.score:.6f}",
-                    "X-Swavalamban-WAF-Outbound-Decision": "alert" if outbound.score >= 0.5 else "allow",
-                    "X-Swavalamban-WAF-Outbound-Detector": outbound.detector,
-                })
-                return web.Response(status=upstream.status, body=payload, headers=response_headers)
+                upstream_status = upstream.status
+                upstream_headers = dict(upstream.headers)
         except asyncio.TimeoutError:
             return web.json_response({"error": "upstream timeout", "request_id": rid}, status=504)
-        except Exception:
+        except (aiohttp.ClientError, OSError):
+            logger.exception("Upstream request failed for request %s", rid)
             return web.json_response({"error": "upstream unavailable", "request_id": rid}, status=502)
+
+        if len(payload) > self.config.max_response_bytes:
+            return web.json_response({"error": "upstream response exceeds configured limit", "request_id": rid}, status=502)
+
+        try:
+            outbound = await asyncio.to_thread(self.waf.inspect_response, upstream_status, upstream_headers, payload)
+        except Exception:
+            logger.exception("Outbound inspection error for request %s", rid)
+            return web.json_response({"error": "outbound inspection failure", "request_id": rid}, status=502)
+
+        outbound_blocked = self.config.outbound_action == "block" and bool(outbound.reasons) and outbound.score >= self.config.outbound_block_threshold
+        outbound_decision = "block" if outbound_blocked else ("alert" if outbound.score >= 0.5 else "allow")
+
+        if outbound_blocked:
+            return web.json_response(
+                {
+                    "request_id": rid,
+                    "decision": "block",
+                    "blocked": True,
+                    "direction": "outbound",
+                    "outbound_risk_score": outbound.score,
+                    "reasons": list(outbound.reasons),
+                },
+                status=502,
+                headers={
+                    "X-Swavalamban-WAF-Decision": result.decision.value,
+                    "X-Swavalamban-WAF-Request-ID": rid,
+                    "X-Swavalamban-WAF-Outbound-Risk": f"{outbound.score:.6f}",
+                    "X-Swavalamban-WAF-Outbound-Decision": "block",
+                    "X-Swavalamban-WAF-Outbound-Detector": outbound.detector,
+                },
+            )
+
+        response_headers = _strip_hop_by_hop(upstream_headers)
+        response_headers.update({
+            "X-Swavalamban-WAF-Decision": result.decision.value,
+            "X-Swavalamban-WAF-Risk": f"{result.risk_score:.6f}",
+            "X-Swavalamban-WAF-Request-ID": rid,
+            "X-Swavalamban-WAF-Outbound-Risk": f"{outbound.score:.6f}",
+            "X-Swavalamban-WAF-Outbound-Decision": outbound_decision,
+            "X-Swavalamban-WAF-Outbound-Detector": outbound.detector,
+        })
+        return web.Response(status=upstream_status, body=payload, headers=response_headers)
 
 
 def create_gateway_app(*, env: dict[str, str] | None = None) -> web.Application:
