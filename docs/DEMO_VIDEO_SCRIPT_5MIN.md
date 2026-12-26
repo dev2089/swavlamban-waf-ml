@@ -1,0 +1,8 @@
+# Swavlamban WAF-ML — 5-Minute Demonstration Video Script (Deliverable 6.3)
+
+- **0:00–0:45 — Problem & Architecture:** Show traditional signature-only WAF blind spots vs. Swavlamban WAF-ML's hybrid architecture (Nginx/ModSecurity TLS edge -> Python `EdgeWAF` combining deterministic OWASP rules, Supervised GBC, Unsupervised OneClassSVM, Semi-Supervised Self-Training, Stateful Behavioural burst detector, and Outbound DLP).
+- **0:45–1:45 — Live Startup & Real-Time WebSocket SOC:** Run `swavlamban-waf serve --port 8000` (or `docker compose up`), open `/dashboard/`, paste a signed Bearer JWT, and show the green **Live WebSocket Connected** indicator streaming live `/ws` events.
+- **1:45–3:00 — Live Multi-Vector Red-Team Attack Demo:** Click live attack triggers in the SOC console (`SQLi 1' OR '1'='1--`, `XSS SVG`, `SSRF AWS IMDS`, `Log4Shell User-Agent`, `CMDi Reverse Shell`) + fire a normal benign request (`0.0%` FPR). Highlight instant `BLOCK` badges, millisecond latency, and full `evidence-v1` JSON explainability.
+- **3:00–3:50 — Outbound DLP & Exfiltration Prevention:** Trigger the live **Outbound AWS Key Leak** check via `/api/outbound/inspect` and show instant `0.94+` leak detection vs benign normal JSON responses.
+- **3:50–4:35 — Automated Rule Recommendation & Lifecycle:** Click **Generate ML Rule Recommendation**, inspect the generated human-readable rule, approve and deploy via `/api/rules/deploy`, and demonstrate instant rollback via `/api/rules/{deployment_id}/rollback`.
+- **4:35–5:00 — Verified Metrics & Open-Source Packaging:** Show `pytest -q` (`152 passed`), `python -m build` PyPI wheel, Docker container healthcheck, and full Swavlamban Challenge 3 compliance.
