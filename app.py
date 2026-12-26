@@ -9,14 +9,15 @@ import os
 
 import uvicorn
 
-from waf.api.production_api import app
+from waf.api.production_api import create_app
 
-__all__ = ["app"]
+__all__ = ["create_app"]
 
 
 if __name__ == "__main__":
     uvicorn.run(
-        "waf.api.production_api:app",
+        "waf.api.production_api:create_app",
+        factory=True,
         host=os.getenv("API_HOST", "127.0.0.1"),
         port=int(os.getenv("API_PORT", "8000")),
         reload=False,
