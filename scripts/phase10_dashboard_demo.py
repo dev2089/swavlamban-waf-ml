@@ -44,7 +44,7 @@ def main() -> int:
         "PYTHONPATH": str(ROOT),
     })
     server = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "waf.api.production_api:app", "--host", "127.0.0.1", "--port", "18000"],
+        [sys.executable, "-m", "uvicorn", "waf.api.production_api:create_app", "--factory", "--host", "127.0.0.1", "--port", "18000"],
         cwd=ROOT,
         env=env,
         stdout=subprocess.DEVNULL,
