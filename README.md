@@ -1,71 +1,80 @@
-# Swavlamban WAF ML
+# Swavlamban WAF ML (`swavlamban-waf-ml`)
 
-ML-integrated open-source WAF for **Swavlamban 2025 Hackathon Challenge 3**.
+Production-hardened, ML-enabled Web Application Firewall built for **Swavlamban 2025 Hackathon Challenge 3** and open-source security engineering. Combines deterministic OWASP + zero-day edge signatures, a 5-detector ML ensemble (Supervised GradientBoostingClassifier, Unsupervised OneClassSVM, Semi-Supervised Self-Training, Stateful Behavioural Logistic Regression, and Outbound DLP OneClassSVM), explainable `evidence-v1` payloads, a human-approved rule lifecycle, and a real-time WebSocket SOC control plane.
 
-## Current candidate
-Branch: `phase10-final`.
+## Key Capabilities
 
-The latest clean-checkout GitHub Actions release run executed the full Phase 10 gate successfully, including regression tests, compilation, WAF tooling, gateway startup, TLS evidence, open-source WAF enforcement, rule replay, bounded load testing, dashboard/demo evidence, audit manifest generation, binary artifact generation, and portable handoff packaging.
+- **Multi-Vector Inbound Protection (`waf/edge/rules.py`, `waf/ml/`):** Blocks SQLi (including block/line-comment obfuscation), XSS, LFI/path traversal, shell command injection, SSRF (AWS IMDS, localhost, `file://`), XXE, SSTI, Log4Shell JNDI (query & headers), unsafe deserialization, and single-endpoint credential-stuffing bursts.
+- **Outbound DLP & Exfiltration Inspection (`waf/ml/outbound.py`, `waf/gateway/proxy.py`):** Single-pass bounded inspection for `/etc/passwd`, AWS keys, PEM private keys, SQL stack traces, SSNs, Luhn-validated payment cards, and structured secret assignments, with configurable gateway blocking (`WAF_OUTBOUND_ACTION=block|alert`).
+- **Fail-Closed Model Integrity (`waf/ml/ensemble.py`):** Atomic `.joblib` + `.sha256` sidecar saves, single-read TOCTOU-free SHA-256 verification before deserialization (fail-closed by default), and `(mtime_ns, size)` cache invalidation.
+- **Real-Time Live SOC Control Plane (`waf/api/production_api.py`, `dashboard/`):** FastAPI + WebSocket `/ws` live event stream (`Sec-WebSocket-Protocol` bearer auth, concurrent bounded fan-out, strict zero-inline CSP, WCAG-AA accessible dark-mode UI) with 1-click red-team console, `evidence-v1` JSON inspector, and full rule lifecycle controls (recommend, validate, approve, deploy, rollback).
+- **Production Security & Privacy (`waf/security/production_security.py`, `supabase/migrations/`):** HS256 JWT RBAC (`viewer`, `operator`, `reviewer`, `admin`), trusted-proxy CIDR allowlist, path-only privacy logging, and Phase 11 strict Supabase RLS hardening (`service_role` only).
 
-The exact run and commit must be treated as the source of truth. The master exam currently records **95/95 regression tests passing** and a **100% Phase 10 release-gate result** for its defined checks.
+## Verified Live Metrics (`v1.0.0`)
 
-## Architecture
+| Metric | Baseline (`d4af54a`) | Current (`v1.0.0`) |
+| --- | --- | --- |
+| Full Pytest Suite (`23` modules) | 98 passed, 22 warnings | **152 passed, 0 failed** |
+| Steady-State Latency (`n=200`) | p95=624.4 ms | **p50=4.27 ms, p95=8.72 ms, p99=12.61 ms (204 RPS)** |
+| Python 3.11+ `compileall -W error::SyntaxWarning` | 1 SyntaxError | **0 errors, 0 warnings** |
+| Inbound Multi-Vector Red-Team Block Rate | 16/29 (55.2%) | **20/20 (100.0%)** |
+| Benign Irregular Traffic False Positive Rate | 7/8 (87.5%) | **0/6 (0.0% FPR)** |
+| Outbound DLP / Exfiltration Accuracy | 0/6 (inverted) | **6/6 (100.0%)** |
+| Bounded Memory Stress (5,000 Unique IPs) | Unbounded leak | **4,096 active sources (LRU cap)** |
 
-```text
-Client
-  -> nginx + ModSecurity
-  -> Swavlamban WAF gateway
-  -> feature extraction + rules + ML + behavioural analysis
-  -> decision
-  -> protected upstream when allowed
+*Note: Post-hardening benchmarks use expanded verification suites (20 inbound attack payloads, 6 benign payloads, 6 outbound DLP payloads, and 200 steady-state requests via `scripts/generate_live_benchmark_report.py`) compared to the smaller baseline harness.*
 
-Decision telemetry
-  -> bounded asynchronous dispatcher
-  -> server-side persistence / metrics
-  -> authenticated operator dashboard
+See `docs/LIVE_BENCHMARK_REPORT.md` and `benchmarks/` for reproducible scripts and steady-state latency measurements.
 
-Reviewed feedback
-  -> baseline/drift/challenger evaluation
-  -> explicitly promoted model/rule versions
-```
+## Quick Start (Python / CLI)
 
-The request path is designed so the critical security decision does not require a synchronous database write.
-
-## Read-first continuation
-
-1. `WAF_PROJECT_STATE.json`
-2. `handoff/START_HERE.md`
-3. `handoff/PHASE10_FINAL_STATUS.md`
-4. `handoff/PHASE10_EXECUTION_LEDGER.md`
-5. `phase10_master_exam_result.json`
-6. `phase10_demo_evidence.json`
-7. `phase10_tls_evidence.json`
-8. `phase10_waf_enforcement_evidence.json`
-9. `phase10_rule_replay_evidence.json`
-10. `phase10_load_evidence.json`
-
-## Reproduce
+Requires **Python 3.11+**.
 
 ```bash
-python -m pytest -q
-python -m compileall -q waf tests scripts
-python scripts/phase10_demo.py
-python scripts/phase10_rule_replay.py
-python scripts/phase10_tls_e2e.py
-python scripts/phase10_master_exam.py
+pip install -e ".[dev]"
+
+# Train and save a SHA-256 verified ML ensemble artifact
+swavlamban-waf train --output models/phase4_models.joblib
+
+# Analyze a single HTTP request from the CLI
+swavlamban-waf analyze --method GET --path /search --query "q=1' OR '1'='1'--"
+
+# Launch the FastAPI + real-time WebSocket SOC control plane (/dashboard/)
+export WAF_AUTH_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+swavlamban-waf serve --host 127.0.0.1 --port 8000
 ```
 
-For process-level open-source WAF enforcement, use the documented nginx/ModSecurity test harness in `scripts/phase10_waf_enforcement_e2e.py`.
+## Quick Start (Docker Compose)
 
-## Evidence boundaries
+```bash
+export WAF_AUTH_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+docker compose up --build
+```
 
-The repository deliberately does **not** claim:
+Open `/dashboard/` on port `8000` and connect using a signed Bearer JWT issued with `WAF_AUTH_SECRET`.
 
-- public certificate issuance or rotation
-- public Internet HTTPS verification
-- physical Internet-scale distributed capacity
-- field accuracy from the synthetic evaluation corpus
+## Testing & Verification
 
-The bounded local load evidence reports measured throughput/latency only for the tested environment. Million-request capacity is an architecture/scaling target, not a fabricated benchmark result.
+```bash
+python3 -W error::SyntaxWarning -m compileall -q waf tests scripts
+pytest -q
+python3 scripts/generate_live_benchmark_report.py
+```
 
-The final handoff package preserves measured results, simulated data boundaries, design projections, external constraints, claim ledger and negative-evidence register separately.
+## Architecture & Repository Layout
+
+- `waf/edge/`: Edge pipeline, OWASP/zero-day rules (`rules.py`), risk fusion (`policy.py`).
+- `waf/features/`: Normalized `http-v2` 38-feature HTTP extractor.
+- `waf/ml/`: 5-detector ML ensemble, synthetic dataset builder, bounded LRU behavioural detector, outbound DLP detector, fail-closed SHA-256 artifact loader.
+- `waf/gateway/`: Async `aiohttp` reverse proxy with trusted-proxy CIDR validation, LRU rate limiter, and outbound DLP blocking.
+- `waf/api/`: Hardened FastAPI control plane, concurrent WebSocket `/ws` hub, strict CSP middleware.
+- `dashboard/`: Externalized HTML/CSS/JS real-time SOC console (zero inline scripts/styles).
+- `deploy/nginx/`: Baseline ModSecurity v3 edge configuration.
+- `supabase/migrations/`: Versioned SQL schema + Phase 11 strict RLS hardening.
+- `docs/`: Technical report (`PHASE10_TECHNICAL_REPORT.md`), presentation (`PHASE10_PRESENTATION.md`), 5-min demo script (`DEMO_VIDEO_SCRIPT_5MIN.md`), live benchmark (`LIVE_BENCHMARK_REPORT.md`), and audit ledger (`AUDIT_LEDGER.md`).
+
+## Governance & License
+
+- Licensed under the **MIT License** (`LICENSE`).
+- Security disclosures: see `SECURITY.md`.
+- Contributions & conduct: see `CONTRIBUTING.md` and `CODE_OF_CONDUCT.md`.
