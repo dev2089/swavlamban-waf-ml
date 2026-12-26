@@ -1,73 +1,94 @@
-"""Production FastAPI adapter for the verified WAF edge and security controls."""
+"""Production FastAPI factory for the Swavlamban WAF edge, real-time WebSocket SOC hub, and security controls."""
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+import logging
 import os
+from pathlib import Path
 import time
-import uuid
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
 
+from waf.api.deps import (
+    build_envelope,
+    make_auth_dependencies,
+    request_id,
+    safe_enqueue_audit,
+    safe_path,
+    source_fingerprint,
+)
+from waf.api.routes_realtime import build_realtime_router
+from waf.api.routes_rules import build_rules_router
+from waf.api.schemas import AnalyzeRequest, OutboundInspectRequest, RuleApproval
+from waf.api.ws_hub import LiveBroadcastHub
 from waf.core.config import WAFConfig
-from waf.core.models import Decision, RequestEnvelope
+from waf.core.models import Decision
 from waf.edge.pipeline import EdgeWAF
-from waf.security.production_security import AuthError, SecurityConfig, authorize, parse_bearer_token, security_headers, validate_production_config
+from waf.security.production_security import SecurityConfig, security_headers, validate_production_config
 from waf.storage.async_telemetry import AsyncTelemetryDispatcher
 from waf.storage.production import MemorySecurityStore, SupabaseRESTStore
 
-
-class AnalyzeRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    method: str = Field(min_length=1, max_length=16)
-    uri: str = Field(min_length=1, max_length=8192)
-    source_ip: str | None = Field(default=None, max_length=128)
-    headers: dict[str, str] = Field(default_factory=dict)
-    query: str = Field(default="", max_length=8192)
-    body: str = Field(default="", max_length=1_048_576)
+logger = logging.getLogger("swavlamban.waf.api")
+_LiveBroadcastHub = LiveBroadcastHub
+__all__ = ["AnalyzeRequest", "OutboundInspectRequest", "RuleApproval", "LiveBroadcastHub", "create_app"]
 
 
-class RuleApproval(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    approver: str = Field(min_length=1, max_length=128)
-
-
-def _request_id(value: str | None) -> str:
-    if value and 8 <= len(value) <= 128 and all(c.isalnum() or c in ".:_-" for c in value):
-        return value
-    return str(uuid.uuid4())
-
-
-def _envelope(payload: AnalyzeRequest, request: Request, rid: str) -> RequestEnvelope:
-    return RequestEnvelope(
-        rid,
-        payload.method.upper(),
-        request.url.scheme,
-        request.url.hostname or "localhost",
-        payload.uri,
-        payload.query,
-        payload.headers,
-        payload.body.encode("utf-8"),
-        payload.source_ip,
-        time.time(),
-    )
+def _resolve_dashboard_dir(source: dict[str, str] | os._Environ[str]) -> str | None:
+    candidates = [
+        source.get("WAF_DASHBOARD_DIR", "").strip(),
+        str(Path.cwd() / "dashboard"),
+        str(Path(__file__).resolve().parents[2] / "dashboard"),
+    ]
+    for candidate in candidates:
+        if candidate and os.path.isdir(candidate):
+            return candidate
+    return None
 
 
 def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     source = os.environ if env is None else env
     security = SecurityConfig.from_env(source)
+    is_prod = security.environment in {"production", "prod"}
     findings = validate_production_config(security)
-    if security.environment in {"production", "prod"} and findings:
+    if is_prod and findings:
         raise RuntimeError("production security configuration rejected: " + "; ".join(findings))
+
+    try:
+        queue_size = int(source.get("WAF_TELEMETRY_QUEUE", "256"))
+    except ValueError as exc:
+        raise ValueError("WAF_TELEMETRY_QUEUE must be a positive integer") from exc
+    if queue_size <= 0:
+        raise ValueError("WAF_TELEMETRY_QUEUE must be positive")
+
+    waf = EdgeWAF(WAFConfig.from_env(source))
+    store: Any = (
+        SupabaseRESTStore(security.supabase_url, security.supabase_service_role_key)
+        if is_prod
+        else MemorySecurityStore()
+    )
+    telemetry = AsyncTelemetryDispatcher(store, max_queue=queue_size)
+    live_hub = LiveBroadcastHub()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        live_hub.start()
+        try:
+            yield
+        finally:
+            await live_hub.close_all()
+            telemetry.close(timeout=2.0)
 
     cors = list(security.allowed_origins)
     app = FastAPI(
         title="Swavlamban WAF ML API",
-        version="10.0.0",
-        docs_url=None if security.environment in {"production", "prod"} else "/docs",
+        version="1.0.0",
+        docs_url=None if is_prod else "/docs",
+        lifespan=lifespan,
     )
     if cors:
         app.add_middleware(
@@ -78,49 +99,31 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
             allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
         )
 
-    waf = EdgeWAF(WAFConfig.from_env(source))
-    if security.environment in {"production", "prod"}:
-        store: Any = SupabaseRESTStore(security.supabase_url, security.supabase_service_role_key)
-    else:
-        store = MemorySecurityStore()
-    telemetry = AsyncTelemetryDispatcher(store, max_queue=int(source.get("WAF_TELEMETRY_QUEUE", "256")))
     app.state.waf = waf
     app.state.store = store
     app.state.telemetry = telemetry
     app.state.security = security
+    app.state.live_hub = live_hub
 
-    @app.on_event("shutdown")
-    async def shutdown_telemetry():
-        telemetry.close(timeout=2.0)
+    dashboard_connect_src = "'self'" if is_prod else "'self' ws: wss:"
+    dashboard_csp = (
+        f"default-src 'self'; script-src 'self'; style-src 'self'; "
+        f"connect-src {dashboard_connect_src}; frame-ancestors 'none'"
+    )
 
     @app.middleware("http")
     async def harden_response(request: Request, call_next):
         response = await call_next(request)
+        is_dashboard = request.url.path.startswith("/dashboard")
         for name, value in security_headers().items():
-            response.headers.setdefault(name, value)
-        response.headers.setdefault("X-Request-ID", request.headers.get("X-Request-ID", ""))
+            if is_dashboard and name.lower() == "content-security-policy":
+                response.headers.setdefault(name, dashboard_csp)
+            else:
+                response.headers.setdefault(name, value)
+        response.headers.setdefault("X-Request-ID", request_id(request.headers.get("X-Request-ID")))
         return response
 
-    def principal(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        try:
-            return parse_bearer_token(
-                authorization or "",
-                secret=security.auth_secret,
-                issuer=security.issuer,
-                audience=security.audience,
-                clock_skew_seconds=security.clock_skew_seconds,
-            )
-        except AuthError as exc:
-            raise HTTPException(status_code=401, detail="authentication required") from exc
-
-    def require(permission: str):
-        def dependency(claims: dict[str, Any] = Depends(principal)) -> dict[str, Any]:
-            try:
-                authorize(claims, permission)
-                return claims
-            except AuthError as exc:
-                raise HTTPException(status_code=403, detail="forbidden") from exc
-        return dependency
+    principal, require = make_auth_dependencies(security)
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -130,14 +133,15 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
             "pipeline_version": waf.config.pipeline_version,
             "security_config_valid": not findings,
             "telemetry": telemetry.stats(),
+            "live_ws_clients": live_hub.connected_count,
         }
 
     @app.get("/api/release")
     async def release(claims: dict[str, Any] = Depends(require("read:stats"))) -> dict[str, Any]:
         return {
             "phase": 10,
-            "release_line": "phase10-final",
-            "runtime_version": "10.0.0",
+            "release_line": "v1.0.0",
+            "runtime_version": "1.0.0",
             "model": waf.ml.metadata(),
             "rules": waf.rule_lifecycle.ruleset_metadata(),
             "production_security": {"validated": not findings},
@@ -153,27 +157,31 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
         request: Request,
         claims: dict[str, Any] = Depends(require("analyze:requests")),
     ) -> dict[str, Any]:
-        rid = _request_id(request.headers.get("X-Request-ID"))
-        body = payload.body.encode("utf-8")
-        if len(body) > waf.config.max_body_bytes:
+        rid = request_id(request.headers.get("X-Request-ID"))
+        body_bytes = payload.body.encode("utf-8")
+        if len(body_bytes) > waf.config.max_body_bytes:
             raise HTTPException(status_code=413, detail="request body exceeds configured limit")
-        envelope = _envelope(payload, request, rid)
+        envelope = build_envelope(payload, request, rid, body_bytes)
+        t0 = time.perf_counter()
         try:
-            result = waf.analyze(envelope)
+            result = await asyncio.to_thread(waf.analyze, envelope)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="invalid security input") from exc
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         evidence = result.evidence
         response = {
             "request_id": rid,
             "decision": result.decision.value,
             "blocked": result.decision is Decision.BLOCK,
             "risk_score": result.risk_score,
+            "latency_ms": latency_ms,
             "reasons": list(result.reasons),
             "rule_ids": list(result.rule_ids),
             "detectors": [signal.detector for signal in result.signals],
             "evidence": {
                 "schema_version": evidence.schema_version if evidence else None,
                 "explanation": evidence.explanation if evidence else None,
+                "detector_contributions": list(evidence.detector_contributions) if evidence else [],
                 "versions": dict(evidence.versions) if evidence else {},
                 "privacy": dict(evidence.privacy) if evidence else {},
             },
@@ -181,7 +189,7 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
         safe_summary = {
             "threat_detected": result.decision is not Decision.ALLOW,
             "threat_type": "WAF_DECISION",
-            "severity": "high" if result.decision is Decision.BLOCK else "low",
+            "severity": "high" if result.decision is Decision.BLOCK else ("medium" if result.decision is Decision.ALERT else "low"),
             "risk_score": result.risk_score,
             "blocked": result.decision is Decision.BLOCK,
             "ml_scores": {signal.detector: signal.score for signal in result.signals},
@@ -191,7 +199,7 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
                 request_id=rid,
                 source_ip=payload.source_ip,
                 method=payload.method.upper(),
-                uri=payload.uri,
+                uri=safe_path(payload.uri),
                 result=safe_summary,
             )
             telemetry.enqueue_audit(
@@ -202,119 +210,76 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
                 request_id=rid,
             )
         except Exception as exc:
-            if security.environment in {"production", "prod"}:
+            logger.exception("Security telemetry enqueue failed for request %s", rid)
+            if is_prod:
                 raise HTTPException(status_code=503, detail="security telemetry unavailable") from exc
+        live_hub.publish({
+            "type": "waf_decision",
+            "timestamp": time.time(),
+            "method": payload.method.upper(),
+            "path": safe_path(payload.uri),
+            "source_fingerprint": source_fingerprint(payload.source_ip),
+            **response,
+        })
         return response
 
-    @app.get("/api/threats")
-    async def threats(limit: int = 100, claims: dict[str, Any] = Depends(require("read:threats"))) -> dict[str, Any]:
-        return {"threats": store.recent_threats(limit)}
-
-    @app.get("/api/stats")
-    async def stats(claims: dict[str, Any] = Depends(require("read:stats"))) -> dict[str, Any]:
-        return store.stats()
-
-    @app.get("/api/telemetry")
-    async def telemetry_view(claims: dict[str, Any] = Depends(require("read:stats"))) -> dict[str, Any]:
-        return {"runtime": store.stats(), "recent_threats": store.recent_threats(25), "worker": telemetry.stats()}
-
-    @app.get("/api/models")
-    async def models(claims: dict[str, Any] = Depends(require("read:stats"))) -> dict[str, Any]:
-        return {"runtime": waf.ml.metadata()}
-
-    @app.post("/api/rules/recommend")
-    async def recommend_rules(
-        payload: AnalyzeRequest,
+    @app.post("/api/outbound/inspect")
+    async def inspect_outbound(
+        payload: OutboundInspectRequest,
         request: Request,
         claims: dict[str, Any] = Depends(require("analyze:requests")),
     ) -> dict[str, Any]:
-        rid = _request_id(request.headers.get("X-Request-ID"))
-        envelope = _envelope(payload, request, rid)
+        rid = request_id(request.headers.get("X-Request-ID"))
+        body_bytes = payload.body.encode("utf-8")
+        if len(body_bytes) > waf.config.max_body_bytes:
+            raise HTTPException(status_code=413, detail="response body exceeds configured limit")
+        t0 = time.perf_counter()
         try:
-            result = waf.analyze(envelope)
-            rules = waf.recommend_rules(result)
+            sig = await asyncio.to_thread(waf.inspect_response, payload.status, payload.headers, body_bytes)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail="invalid recommendation input") from exc
-        return {
+            raise HTTPException(status_code=400, detail="invalid outbound response input") from exc
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        blocked = sig.score >= 0.90
+        decision = "block" if blocked else ("alert" if sig.score >= 0.5 else "allow")
+        event = {
             "request_id": rid,
-            "decision": result.decision.value,
-            "risk_score": result.risk_score,
-            "rules": [rule.to_dict() for rule in rules],
-            "model": waf.ml.metadata(),
+            "direction": "outbound",
+            "status": payload.status,
+            "decision": decision,
+            "blocked": blocked,
+            "risk_score": sig.score,
+            "confidence": sig.confidence,
+            "leak_detected": sig.score >= 0.5,
+            "reasons": list(sig.reasons),
+            "latency_ms": latency_ms,
         }
+        safe_enqueue_audit(telemetry, actor=str(claims["sub"]), action="inspect:outbound", target=rid, outcome=decision, rid=rid)
+        live_hub.publish({"type": "outbound_decision", "timestamp": time.time(), **event})
+        return event
 
-    @app.post("/api/rules/{rule_id}/validate")
-    async def validate_rule(rule_id: str, claims: dict[str, Any] = Depends(require("approve:rules"))) -> dict[str, Any]:
-        try:
-            result = waf.validate_rule(rule_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="unknown rule") from exc
-        return {"rule_id": rule_id, "valid": result.valid, "errors": list(result.errors), "warnings": list(result.warnings)}
+    app.include_router(build_rules_router(waf=waf, telemetry=telemetry, live_hub=live_hub, require=require))
+    app.include_router(
+        build_realtime_router(
+            waf=waf,
+            store=store,
+            telemetry=telemetry,
+            live_hub=live_hub,
+            security=security,
+            is_prod=is_prod,
+            require=require,
+        )
+    )
 
-    @app.post("/api/rules/{rule_id}/approve")
-    async def approve_rule(
-        rule_id: str,
-        payload: RuleApproval,
-        request: Request,
-        claims: dict[str, Any] = Depends(require("approve:rules")),
-    ) -> dict[str, Any]:
-        if payload.approver != str(claims["sub"]):
-            raise HTTPException(status_code=403, detail="approver must match authenticated subject")
-        try:
-            approved = waf.approve_rule(rule_id, payload.approver)
-        except (KeyError, ValueError) as exc:
-            raise HTTPException(status_code=409, detail="rule cannot be approved in current state") from exc
-        telemetry.enqueue_audit(actor=str(claims["sub"]), action="approve:rules", target=rule_id, outcome="approved", request_id=_request_id(request.headers.get("X-Request-ID")))
-        return approved.to_dict()
-
-    @app.get("/api/rules")
-    async def rules(claims: dict[str, Any] = Depends(require("read:rules"))) -> dict[str, Any]:
-        snapshot = waf.rule_lifecycle.export_snapshot()
-        return {"revision": snapshot["revision"], "rules": snapshot["rules"], "deployments": snapshot["deployments"], "audit": snapshot["audit"][-50:]}
-
-    @app.post("/api/rules/deploy")
-    async def deploy_rules(request: Request, claims: dict[str, Any] = Depends(require("manage:deployments"))) -> dict[str, Any]:
-        try:
-            result = waf.deploy_approved_rules()
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail="no approved rules ready for deployment") from exc
-        telemetry.enqueue_audit(actor=str(claims["sub"]), action="manage:deployments", target=result["deployment_id"], outcome="deployed", request_id=_request_id(request.headers.get("X-Request-ID")))
-        return result
-
-    @app.post("/api/rules/{deployment_id}/rollback")
-    async def rollback_rules(deployment_id: str, request: Request, claims: dict[str, Any] = Depends(require("manage:deployments"))) -> dict[str, Any]:
-        try:
-            result = waf.rollback_rules(deployment_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="unknown deployment") from exc
-        telemetry.enqueue_audit(actor=str(claims["sub"]), action="manage:deployments", target=deployment_id, outcome="rollback", request_id=_request_id(request.headers.get("X-Request-ID")))
-        return result
-
-    @app.websocket("/ws")
-    async def websocket_endpoint(websocket: WebSocket):
-        auth_header = websocket.headers.get("authorization", "")
-        try:
-            claims = parse_bearer_token(auth_header, secret=security.auth_secret, issuer=security.issuer, audience=security.audience, clock_skew_seconds=security.clock_skew_seconds)
-            authorize(claims, "read:threats")
-        except AuthError:
-            await websocket.close(code=1008)
-            return
-        await websocket.accept()
-        try:
-            while True:
-                await websocket.receive_text()
-        except WebSocketDisconnect:
-            return
-
-    dashboard = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "dashboard")
-    if os.path.isdir(dashboard):
+    dashboard = _resolve_dashboard_dir(source)
+    if dashboard:
         app.mount("/dashboard", StaticFiles(directory=dashboard, html=True), name="dashboard")
 
     @app.exception_handler(Exception)
-    async def unhandled_exception(_request: Request, exc: Exception):
-        return JSONResponse(status_code=500, content={"detail": "internal server error", "error_type": type(exc).__name__})
+    async def unhandled_exception(request: Request, exc: Exception):
+        logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+        body: dict[str, Any] = {"detail": "internal server error"}
+        if not is_prod:
+            body["error_type"] = type(exc).__name__
+        return JSONResponse(status_code=500, content=body)
 
     return app
-
-
-app = create_app()
