@@ -12,17 +12,20 @@ class EdgeDecisionPolicy:
 
     def decide(self, request: RequestEnvelope, signals: tuple[DetectionSignal, ...], pipeline_version: str) -> DecisionResult:
         signature = next((s for s in signals if s.detector == "open-source-waf-rules"), None)
+        behaviour = next((s for s in signals if s.detector == "behaviour-v1"), None)
         if signature is not None and signature.rule_ids:
             risk = 1.0
         else:
             weights = {
-                "supervised-v1": 0.50,
+                "supervised-v1": 0.45,
                 "semi-supervised-v1": 0.15,
                 "unsupervised-oneclasssvm-v1": 0.25,
-                "behaviour-v1": 0.10,
+                "behaviour-v1": 0.15,
             }
             weighted = sum(weights.get(s.detector, 0.0) * s.score for s in signals)
             risk = max((s.score for s in signals), default=0.0) * 0.35 + weighted * 0.65
+            if behaviour is not None and behaviour.score >= 0.85:
+                risk = max(risk, behaviour.score * 0.90)
         if risk >= self.block_threshold:
             decision = Decision.BLOCK
         elif risk >= self.alert_threshold:
