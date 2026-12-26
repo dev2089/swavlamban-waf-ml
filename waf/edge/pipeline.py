@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import os
 from dataclasses import replace
 
 from waf.core.config import WAFConfig
-from waf.core.models import DecisionResult, RequestEnvelope, DetectionSignal
+from waf.core.models import DecisionResult, DetectionSignal, RequestEnvelope
 from waf.edge.policy import EdgeDecisionPolicy
 from waf.edge.rules import OpenSourceWAFRuleEngine
 from waf.explainability import build_decision_evidence
@@ -22,8 +21,7 @@ class EdgeWAF:
         self.features = ProductionHTTPFeatureExtractor()
         self.rule_lifecycle = RuleLifecycleManager()
         self.signature_detector = OpenSourceWAFRuleEngine(self.rule_lifecycle)
-        artifact = os.getenv("WAF_MODEL_ARTIFACT", "models/phase4_models.joblib")
-        self.ml = load_runtime(artifact)
+        self.ml = load_runtime(self.config.model_artifact)
         self.policy = EdgeDecisionPolicy(config.block_threshold, config.alert_threshold)
 
     def analyze(self, request: RequestEnvelope) -> DecisionResult:
