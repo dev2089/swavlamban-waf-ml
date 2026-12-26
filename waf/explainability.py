@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from functools import lru_cache
 from typing import Any
 
 import numpy as np
@@ -40,32 +41,41 @@ def _group_snapshot(features: FeatureVector) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for group, names in FEATURE_GROUPS.items():
         values = {name: round(float(features.values.get(name, 0.0)), 6) for name in names if name in features.values}
+        vals = list(values.values())
         out[group] = {
-            "feature_count": len(values),
-            "mean": round(float(np.mean(list(values.values()))) if values else 0.0, 6),
-            "max": round(float(max(values.values())) if values else 0.0, 6),
+            "feature_count": len(vals),
+            "mean": round(sum(vals) / len(vals), 6) if vals else 0.0,
+            "max": round(max(vals), 6) if vals else 0.0,
             "active_features": [name for name, value in values.items() if value >= 0.5],
         }
     return out
 
 
-def _group_indices(names: tuple[str, ...]) -> list[tuple[str, list[int]]]:
+@lru_cache(maxsize=8)
+def _group_indices(names: tuple[str, ...]) -> tuple[tuple[str, tuple[int, ...]], ...]:
     name_set = {name: index for index, name in enumerate(names)}
-    return [(group, [name_set[name] for name in group_names if name in name_set]) for group, group_names in FEATURE_GROUPS.items()]
+    return tuple(
+        (group, tuple(name_set[name] for name in group_names if name in name_set))
+        for group, group_names in FEATURE_GROUPS.items()
+    )
 
 
-def _supervised_group_deltas(detector, features: FeatureVector) -> dict[str, float]:
-    """Compute all group ablations in one model call instead of one call per group."""
+def _supervised_group_deltas(
+    detector,
+    features: FeatureVector,
+    original_score: float | None = None,
+) -> dict[str, float]:
+    """Compute all group ablations in one model call, reusing the already-computed base score."""
     names = tuple(detector.feature_names)
     base = np.asarray([[features.values.get(name, 0.0) for name in names]], dtype=float)
-    original = float(detector.model.predict_proba(base)[0, 1])
+    original = float(detector.model.predict_proba(base)[0, 1]) if original_score is None else float(original_score)
     rows: list[np.ndarray] = []
     groups: list[str] = []
     for group, indices in _group_indices(names):
         if indices:
-            perturbed = base.copy()
-            perturbed[0, indices] = 0.0
-            rows.append(perturbed[0])
+            perturbed = base[0].copy()
+            perturbed[list(indices)] = 0.0
+            rows.append(perturbed)
             groups.append(group)
     if not rows:
         return {group: 0.0 for group in FEATURE_GROUPS}
@@ -76,8 +86,12 @@ def _supervised_group_deltas(detector, features: FeatureVector) -> dict[str, flo
     return deltas
 
 
-def _anomaly_group_deltas(detector, features: FeatureVector) -> dict[str, float]:
-    """Compute all anomaly group ablations in one decision-function call."""
+def _anomaly_group_deltas(
+    detector,
+    features: FeatureVector,
+    original_score: float | None = None,
+) -> dict[str, float]:
+    """Compute all anomaly group ablations in one decision-function call, reusing base score."""
     names = tuple(detector.feature_names)
     base = np.asarray([[features.values.get(name, 0.0) for name in names]], dtype=float)
 
@@ -85,14 +99,14 @@ def _anomaly_group_deltas(detector, features: FeatureVector) -> dict[str, float]
         values = 1.0 / (1.0 + np.exp(8.0 * (decisions - detector.decision_threshold)))
         return np.clip(values, 0.0, 1.0)
 
-    original = float(risk(detector.model.decision_function(base))[0])
+    original = float(risk(detector.model.decision_function(base))[0]) if original_score is None else float(original_score)
     rows: list[np.ndarray] = []
     groups: list[str] = []
     for group, indices in _group_indices(names):
         if indices:
-            perturbed = base.copy()
-            perturbed[0, indices] = 0.0
-            rows.append(perturbed[0])
+            perturbed = base[0].copy()
+            perturbed[list(indices)] = 0.0
+            rows.append(perturbed)
             groups.append(group)
     if not rows:
         return {group: 0.0 for group in FEATURE_GROUPS}
@@ -120,8 +134,9 @@ def _detector_contributions(result: DecisionResult) -> list[dict[str, Any]]:
         ]
 
     weights = {
-        "supervised-v1": 0.55,
-        "unsupervised-oneclasssvm-v1": 0.30,
+        "supervised-v1": 0.45,
+        "unsupervised-oneclasssvm-v1": 0.25,
+        "semi-supervised-selftraining-v1": 0.15,
         "behaviour-v1": 0.15,
     }
     max_score = max((signal.score for signal in signals), default=0.0)
@@ -150,26 +165,43 @@ def build_decision_evidence(
     ml_runtime: Any,
 ) -> DecisionEvidence:
     group_values = _group_snapshot(features)
+    sig_map = {s.detector: s for s in result.signals}
+    sup_sig = sig_map.get("supervised-v1")
+    anom_sig = sig_map.get("unsupervised-oneclasssvm-v1")
+    beh_sig = sig_map.get("behaviour-v1")
+    rule_sig = sig_map.get("open-source-waf-rules")
+
     attribution: dict[str, dict[str, float]] = {}
-    attribution["supervised-v1"] = _supervised_group_deltas(ml_runtime.supervised, features)
-    attribution["unsupervised-oneclasssvm-v1"] = _anomaly_group_deltas(ml_runtime.anomaly, features)
+    attribution["supervised-v1"] = _supervised_group_deltas(
+        ml_runtime.supervised,
+        features,
+        original_score=sup_sig.score if sup_sig is not None else None,
+    )
+    attribution["unsupervised-oneclasssvm-v1"] = _anomaly_group_deltas(
+        ml_runtime.anomaly,
+        features,
+        original_score=anom_sig.score if anom_sig is not None else None,
+    )
     attribution["behaviour-v1"] = {
-        "behaviour_state": round(float(next((s.score for s in result.signals if s.detector == "behaviour-v1"), 0.0)), 6)
+        "behaviour_state": round(float(beh_sig.score if beh_sig is not None else 0.0), 6)
     }
     attribution["open-source-waf-rules"] = {
-        "attack_signatures": 1.0 if any(
-            s.detector == "open-source-waf-rules" and s.rule_ids for s in result.signals
-        ) else 0.0
+        "attack_signatures": 1.0 if (rule_sig is not None and rule_sig.rule_ids) else 0.0
     }
 
     model_metadata = ml_runtime.metadata()
+    ruleset_version = (
+        rule_sig.metadata.get("ruleset", "builtin-open-source-waf-v3")
+        if rule_sig is not None and isinstance(rule_sig.metadata, dict)
+        else "builtin-open-source-waf-v3"
+    )
     versions = {
         "pipeline_version": result.pipeline_version,
         "feature_schema": features.schema_version,
         "model_version": model_metadata.get("model_version"),
         "dataset_version": model_metadata.get("dataset_version"),
         "baseline_version": model_metadata.get("baseline_version"),
-        "ruleset": "builtin-open-source-waf-v2",
+        "ruleset": ruleset_version,
         "evidence_schema": "evidence-v1",
     }
     explanation = _human_explanation(result, group_values)
