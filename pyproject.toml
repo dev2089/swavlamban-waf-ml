@@ -1,16 +1,61 @@
-[project]
-name = 'waf-ml'
-version = '0.4.0'
-description = 'ML-augmented HTTP WAF security core and live edge'
-requires-python = '>=3.11'
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
 
+[project]
+name = "swavlamban-waf-ml"
+version = "1.0.0"
+description = "ML-enabled Web Application Firewall with real-time WebSocket SOC, OWASP + zero-day detection, outbound DLP, explainable evidence, and human-approved rule lifecycle."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.11"
+authors = [
+  { name = "Devanshu" }
+]
+keywords = ["waf", "web-application-firewall", "machine-learning", "cybersecurity", "anomaly-detection", "fastapi", "modsecurity", "dlp"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Security",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
 dependencies = [
-  'numpy>=2.0,<3',
-  'scikit-learn>=1.5,<2',
-  'aiohttp>=3.9,<4',
-  'joblib>=1.3,<2'
+  "numpy>=1.26,<3",
+  "scikit-learn>=1.5,<2",
+  "joblib>=1.4,<2",
+  "aiohttp>=3.9,<4",
+  "fastapi>=0.111,<1",
+  "uvicorn[standard]>=0.29,<1",
+  "pydantic>=2.7,<3",
 ]
 
+[project.optional-dependencies]
+dev = [
+  "pytest>=8,<10",
+  "pytest-asyncio>=0.23,<2",
+  "httpx>=0.27,<1",
+  "ruff>=0.6,<1",
+  "build>=1.2,<2",
+]
+
+[project.scripts]
+swavlamban-waf = "waf.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/dev2089/swavlamban-waf-ml"
+Repository = "https://github.com/dev2089/swavlamban-waf-ml"
+
+[tool.setuptools.packages.find]
+include = ["waf*"]
+
 [tool.pytest.ini_options]
-testpaths = ['tests']
-pythonpath = ['.']
+testpaths = ["tests"]
+addopts = "-q"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
