@@ -24,6 +24,7 @@ class WAFConfig:
     storage_url: str = "state/runtime_events.db"
     auth_required: bool = False
     retention_days: int = 30
+    model_artifact: str = "models/phase4_models.joblib"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "WAFConfig":
@@ -80,4 +81,5 @@ class WAFConfig:
             e.get("WAF_STORAGE_URL", "state/runtime_events.db"),
             auth_required,
             retention_days,
+            e.get("WAF_MODEL_ARTIFACT", "models/phase4_models.joblib"),
         )
