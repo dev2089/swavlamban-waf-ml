@@ -242,7 +242,8 @@ def main() -> int:
     (handoff / "PHASE10_CLAIM_LEDGER.json").write_text(json.dumps(claim_ledger, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     md = ["# Phase 10 Claim Ledger", "", "Every principal current-state claim is categorized and anchored. The independent auditor should still reproduce the executable evidence.", "", "| Claim | Category | Evidence | Notes |", "|---|---|---|---|"]
     for row in claims:
-        md.append(f"| {str(row['claim']).replace('|','\\|')} | {row['category']} | `{row['evidence']}` | {row.get('notes','')} |")
+        escaped_claim = str(row['claim']).replace('|', r'\|')
+        md.append(f"| {escaped_claim} | {row['category']} | `{row['evidence']}` | {row.get('notes','')} |")
     (handoff / "PHASE10_CLAIM_LEDGER.md").write_text("\n".join(md) + "\n", encoding="utf-8")
 
     model_manifest = {
