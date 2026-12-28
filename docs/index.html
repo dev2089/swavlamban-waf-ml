@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Swavlamban WAF-ML — Machine Learning Web Application Firewall &amp; Outbound DLP</title>
+  <meta name="description" content="Pure-Python ML Web Application Firewall with real-time inbound threat detection, fail-closed SHA-256 model integrity, outbound DLP, and WebSocket SOC telemetry.">
+  <meta name="theme-color" content="#F7F6F2">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Swavlamban WAF-ML Home">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Swavlamban WAF-ML</span>
+        <span class="brand-version">v1.0.2</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="#workbench">Workbench</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#quickstart">Quickstart</a>
+        <a class="nav-cta" href="https://github.com/dev2089/swavlamban-waf-ml" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section id="top" class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1>Explainable ML firewall for inbound HTTP threats and outbound data leaks.</h1>
+          <p class="hero-lead">
+            Swavlamban WAF-ML pairs deterministic OWASP normalization with a 3-model scikit-learn ensemble, fail-closed SHA-256 artifact verification, bounded-memory rate limiting, and outbound DLP inspection in pure Python.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#workbench">Test Live Engine</a>
+            <a class="btn btn-secondary" href="https://github.com/dev2089/swavlamban-waf-ml" target="_blank" rel="noopener noreferrer">View Repository</a>
+          </div>
+        </div>
+
+        <aside class="telemetry-card" aria-label="Verified benchmark summary">
+          <div class="telemetry-header">
+            <span class="telemetry-title">Verified Benchmark Ledger</span>
+            <span class="telemetry-tag">152/152 Tests Passing</span>
+          </div>
+          <dl class="metric-list">
+            <div class="metric-row">
+              <dt>Inbound Attacks Blocked</dt>
+              <dd class="metric-val val-block">20 / 20 (100.0%)</dd>
+            </div>
+            <div class="metric-row">
+              <dt>Benign False Positive Rate</dt>
+              <dd class="metric-val val-allow">0 / 6 (0.0%)</dd>
+            </div>
+            <div class="metric-row">
+              <dt>Outbound DLP Accuracy</dt>
+              <dd class="metric-val val-allow">6 / 6 (100.0%)</dd>
+            </div>
+            <div class="metric-row">
+              <dt>Steady-State Latency (p50 / p95)</dt>
+              <dd class="metric-val">4.273 ms / 8.724 ms</dd>
+            </div>
+            <div class="metric-row">
+              <dt>Sustained Throughput</dt>
+              <dd class="metric-val">204.0 req/s</dd>
+            </div>
+            <div class="metric-row">
+              <dt>LRU Cap (5,000 Spoofed IPs)</dt>
+              <dd class="metric-val">4,096 / 4,096 bounded</dd>
+            </div>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <section id="workbench" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Live Inspection Workbench</h2>
+          <p>Run real attack payloads, benign edge cases, or outbound leak responses against a client-side mirror of Swavlamban's normalization, signature, Luhn, and scoring rules.</p>
+        </div>
+
+        <div class="workbench-shell">
+          <div class="workbench-tabs" role="tablist" aria-label="Inspection direction">
+            <button type="button" class="tab-btn is-active" role="tab" id="tab-inbound" aria-selected="true" aria-controls="panel-inbound" data-mode="inbound">Inbound Request</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-outbound" aria-selected="false" aria-controls="panel-outbound" data-mode="outbound">Outbound Response DLP</button>
+          </div>
+
+          <div class="workbench-grid">
+            <div class="workbench-inputs">
+              <div id="panel-inbound" role="tabpanel" aria-labelledby="tab-inbound">
+                <div class="preset-bar" aria-label="Inbound payload presets">
+                  <button type="button" class="preset-chip" data-preset="sqli">SQLi Comment Split</button>
+                  <button type="button" class="preset-chip" data-preset="xss">SVG XSS</button>
+                  <button type="button" class="preset-chip" data-preset="lfi">Encoded LFI</button>
+                  <button type="button" class="preset-chip" data-preset="ssrf">AWS IMDS SSRF</button>
+                  <button type="button" class="preset-chip" data-preset="log4j">Log4Shell Header</button>
+                  <button type="button" class="preset-chip" data-preset="benign">Benign Markdown JSON</button>
+                </div>
+
+                <div class="field-row">
+                  <div class="field-group field-method">
+                    <label for="req-method">Method</label>
+                    <select id="req-method">
+                      <option value="GET">GET</option>
+                      <option value="POST">POST</option>
+                      <option value="PUT">PUT</option>
+                    </select>
+                  </div>
+                  <div class="field-group field-path">
+                    <label for="req-path">Path &amp; Query</label>
+                    <input id="req-path" type="text" value="/api/v1/filter?q=1/**/UN/**/ION/**/SEL/**/ECT/**/1,2" autocomplete="off" spellcheck="false">
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <label for="req-headers">Headers (Key: Value per line)</label>
+                  <textarea id="req-headers" rows="2" spellcheck="false">User-Agent: Mozilla/5.0
+Content-Type: application/json</textarea>
+                </div>
+
+                <div class="field-group">
+                  <label for="req-body">Request Body</label>
+                  <textarea id="req-body" rows="3" spellcheck="false"></textarea>
+                </div>
+
+                <button type="button" id="run-inbound" class="btn btn-primary">Inspect Request</button>
+              </div>
+
+              <div id="panel-outbound" role="tabpanel" aria-labelledby="tab-outbound" hidden>
+                <div class="preset-bar" aria-label="Outbound payload presets">
+                  <button type="button" class="preset-chip" data-out-preset="aws">Cloud Key Leak</button>
+                  <button type="button" class="preset-chip" data-out-preset="passwd">/etc/passwd Exfil</button>
+                  <button type="button" class="preset-chip" data-out-preset="card">Valid Luhn Card</button>
+                  <button type="button" class="preset-chip" data-out-preset="sqlerr">SQL Stack Trace</button>
+                  <button type="button" class="preset-chip" data-out-preset="clean">Normal JSON (Non-Luhn ID)</button>
+                </div>
+
+                <div class="field-row">
+                  <div class="field-group field-method">
+                    <label for="res-status">HTTP Status</label>
+                    <input id="res-status" type="number" value="200" min="100" max="599">
+                  </div>
+                  <div class="field-group field-path">
+                    <label for="res-ctype">Content-Type</label>
+                    <input id="res-ctype" type="text" value="application/json" autocomplete="off" spellcheck="false">
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <label for="res-body">Upstream Response Body</label>
+                  <textarea id="res-body" rows="5" spellcheck="false">{"status":"ok","items":[{"id":4111111111111112,"note":"no secret exposed"}]}</textarea>
+                </div>
+
+                <button type="button" id="run-outbound" class="btn btn-primary">Inspect Response</button>
+              </div>
+            </div>
+
+            <div class="workbench-output" aria-live="polite">
+              <div class="verdict-bar">
+                <span class="verdict-badge" id="out-decision">BLOCK</span>
+                <span class="verdict-meta" id="out-latency">0.00 ms</span>
+              </div>
+
+              <dl class="result-grid">
+                <div>
+                  <dt>Risk Score</dt>
+                  <dd id="out-score">0.980</dd>
+                </div>
+                <div>
+                  <dt>Matched Rules</dt>
+                  <dd id="out-rules">WAF-SQL-001</dd>
+                </div>
+                <div>
+                  <dt>Privacy Mode</dt>
+                  <dd>Query &amp; raw body scrubbed</dd>
+                </div>
+              </dl>
+
+              <div class="reasons-block">
+                <h3>Triggered Signals</h3>
+                <ul id="out-reasons"></ul>
+              </div>
+
+              <div class="json-block">
+                <div class="json-head">
+                  <span>Decision Envelope</span>
+                  <button type="button" class="copy-mini" id="copy-envelope">Copy JSON</button>
+                </div>
+                <pre id="out-json"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Reproducible Performance &amp; Accuracy</h2>
+          <p>Measured directly by <code>scripts/generate_live_benchmark_report.py</code> after a 10-request warmup pass across 200 steady-state requests and 5,000 spoofed source IPs.</p>
+        </div>
+
+        <div class="bench-layout">
+          <div class="bench-bars">
+            <h3>Detection Accuracy</h3>
+            <div class="bar-item">
+              <div class="bar-label">
+                <span>Inbound Multi-Vector Attacks Blocked (SQLi, XSS, LFI, CMDi, SSRF, XXE, SSTI, Log4Shell)</span>
+                <strong>20/20 (100.0%)</strong>
+              </div>
+              <div class="bar-track"><div class="bar-fill fill-block" style="width: 100%"></div></div>
+            </div>
+            <div class="bar-item">
+              <div class="bar-label">
+                <span>Outbound DLP Exfiltration Accuracy (Keys, /etc/passwd, PEM, SQL errors, SSN, Luhn CC)</span>
+                <strong>6/6 (100.0%)</strong>
+              </div>
+              <div class="bar-track"><div class="bar-fill fill-allow" style="width: 100%"></div></div>
+            </div>
+            <div class="bar-item">
+              <div class="bar-label">
+                <span>Benign Irregular Traffic Allowed (apostrophes, logical operators, Markdown backticks, JWTs)</span>
+                <strong>6/6 (0.0% FPR)</strong>
+              </div>
+              <div class="bar-track"><div class="bar-fill fill-allow" style="width: 100%"></div></div>
+            </div>
+          </div>
+
+          <div class="bench-table-wrap">
+            <h3>Latency &amp; Memory Bounds</h3>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Metric</th>
+                  <th scope="col">Verified Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Median Latency (p50)</td>
+                  <td class="num">4.273 ms</td>
+                </tr>
+                <tr>
+                  <td>95th Percentile (p95)</td>
+                  <td class="num">8.724 ms</td>
+                </tr>
+                <tr>
+                  <td>99th Percentile (p99)</td>
+                  <td class="num">12.613 ms</td>
+                </tr>
+                <tr>
+                  <td>Steady-State Throughput</td>
+                  <td class="num">204.0 req/s</td>
+                </tr>
+                <tr>
+                  <td>5,000 Unique Spoofed IPs Memory</td>
+                  <td class="num">4,096 / 4,096 cap</td>
+                </tr>
+                <tr>
+                  <td>Pytest Regression Suite</td>
+                  <td class="num">152 passed, 0 failed</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Five-Stage Defense Pipeline</h2>
+          <p>Every request and upstream response traverses a deterministic, privacy-preserving path with zero synchronous database dependencies in the hot path.</p>
+        </div>
+
+        <ol class="pipeline-list">
+          <li>
+            <span class="stage-num">01</span>
+            <h3>HTTP Normalization &amp; Feature Extraction</h3>
+            <p>Canonicalizes multi-pass URL encoding, SQL inline comments, null bytes, and bounded header windows into a 23-feature numeric vector.</p>
+            <code>waf/features/http_v2.py</code>
+          </li>
+          <li>
+            <span class="stage-num">02</span>
+            <h3>Signature &amp; Policy Engine</h3>
+            <p>Evaluates curated OWASP rules (SQLi, XSS, LFI, CMDi, SSRF, XXE, SSTI, Log4Shell) with custom regex validation and zero false positives on benign operators.</p>
+            <code>waf/edge/rules.py</code>
+          </li>
+          <li>
+            <span class="stage-num">03</span>
+            <h3>3-Model ML Ensemble</h3>
+            <p>Combines supervised classification, unsupervised anomaly detection, and LRU-bounded behavioural rate/burst scoring with fault isolation per detector.</p>
+            <code>waf/ml/ensemble.py</code>
+          </li>
+          <li>
+            <span class="stage-num">04</span>
+            <h3>Fail-Closed Model Integrity</h3>
+            <p>Every serialized model requires a matching SHA-256 sidecar before loading; tampered bytes or missing checksums fail closed immediately.</p>
+            <code>waf/ml/ensemble.py</code>
+          </li>
+          <li>
+            <span class="stage-num">05</span>
+            <h3>Reverse Proxy DLP &amp; WebSocket SOC</h3>
+            <p>Strips hop-by-hop headers, validates trusted proxies, blocks outbound credential/PII leaks via One-Class SVM + Luhn rules, and streams scrubbed events over authenticated WebSockets.</p>
+            <code>waf/gateway/proxy.py</code>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Local Quickstart</h2>
+          <p>Clone, run the 152-test verification suite, and start the FastAPI control plane or aiohttp reverse-proxy gateway in under two minutes.</p>
+        </div>
+
+        <div class="code-grid">
+          <div class="code-card">
+            <div class="code-card-head">
+              <span>Install &amp; Verify</span>
+              <button type="button" class="copy-mini" data-copy="git clone https://github.com/dev2089/swavlamban-waf-ml &#10;cd swavlamban-waf-ml&#10;pip install -e .[dev]&#10;pytest -q">Copy</button>
+            </div>
+            <pre><code>git clone https://github.com/dev2089/swavlamban-waf-ml
+cd swavlamban-waf-ml
+pip install -e .[dev]
+pytest -q</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-card-head">
+              <span>Run API, Gateway &amp; Benchmark</span>
+              <button type="button" class="copy-mini" data-copy="python3 scripts/generate_live_benchmark_report.py&#10;uvicorn waf.api.production_api:create_app --factory --port 8000&#10;python3 -m waf.gateway.proxy">Copy</button>
+            </div>
+            <pre><code>python3 scripts/generate_live_benchmark_report.py
+uvicorn waf.api.production_api:create_app --factory --port 8000
+python3 -m waf.gateway.proxy</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>Swavlamban WAF-ML — Maintained by <a href="https://github.com/dev2089/swavlamban-waf-ml" target="_blank" rel="noopener noreferrer">Devanshu Sharma (@dev2089)</a> under the MIT License.</p>
+      <div class="footer-links">
+        <a href="https://github.com/dev2089/swavlamban-waf-ml" target="_blank" rel="noopener noreferrer">Source &amp; Documentation</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="site.js"></script>
+</body>
+</html>
