@@ -2,6 +2,23 @@
 
 All notable changes to `swavlamban-waf-ml` are documented in this file.
 
+## [1.0.3] - 2026-12-29
+
+### Added
+- **Drop-In Pure ASGI 3.0 Middleware (`waf/middleware/asgi.py`):** Added `SwavlambanASGIMiddleware` and `ASGIMiddlewareConfig` for FastAPI, Starlette, Litestar, and raw ASGI apps with non-blocking `asyncio.to_thread` ML offload, bounded request body buffering and downstream replay, `enforce`/`monitor` modes, fail-closed error handling, trusted-proxy IP validation, path exclusions, observability headers (`X-WAF-Decision`, `X-WAF-Rule-IDs`, `X-WAF-Outbound-DLP`), and optional outbound response DLP blocking (`502` safe JSON).
+- **ASGI Integration Tests (`tests/test_asgi_middleware.py`):** Added 7 unit and FastAPI `TestClient` tests bringing the verified suite to **159 passed, 0 failed**.
+
+## [1.0.2] - 2026-12-28
+
+### Added
+- **Live Interactive WAF & Outbound DLP Website (`docs/`):** Added editorial documentation site and client-side inspection workbench deployed via GitHub Pages (`main` / `/docs`).
+- **Synced Hardened Outbound DLP & Realtime SOC Tests:** Synced `waf/ml/outbound.py` (Luhn card validation, 256 KB bounded scanning) and `tests/test_security_and_realtime.py`.
+
+## [1.0.1] - 2026-12-27
+
+### Fixed
+- **Round 3 Security Hardening:** Hardened `rule_generator.py`, `waf/ml/ensemble.py` (fail-closed SHA-256 sidecars, atomic saves, detector fault isolation), `waf/gateway/proxy.py` (SSRF/hop-by-hop headers, bounded LRU), and added `tests/test_phase10_round3_hardening.py`.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added
