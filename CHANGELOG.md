@@ -2,6 +2,17 @@
 
 All notable changes to `swavlamban-waf-ml` are documented in this file.
 
+## [1.0.4] - 2026-12-29
+
+### Added
+- **Zero-Dependency Prometheus / OpenMetrics Telemetry (`waf/telemetry/prometheus.py`):** Thread-safe `PrometheusMetricsRegistry` with inbound/outbound decision counters, rule-hit and detector-signal counters, millisecond latency histograms, dynamic gauge providers (`live_ws_clients`, `telemetry_queue_depth`), and strict privacy/cardinality guards (zero raw IPs or query strings in labels).
+- **FastAPI `/metrics` Endpoint (`waf/api/production_api.py`):** Live Prometheus exposition endpoint recording inbound `/api/analyze` and outbound `/api/outbound/inspect` decisions and latency automatically.
+- **Competitive Roadmap Backlog (`docs/ROADMAP_BACKLOG.md`):** Prioritized backlog benchmarking `swavlamban-waf-ml` against Cloudflare, AWS WAF, Fastly NGWAF, OWASP CRS / Coraza, Wallarm, Cequence, and Radware.
+- **Unit & Integration Tests (`tests/test_prometheus_metrics.py`):** 6 new tests verifying exposition format, cardinality caps, label sanitization, negative latency handling, thread safety, and live FastAPI `/metrics` privacy guarantees (`165/165` pytest passing).
+
+### Changed
+- Updated `docs/index.html` live benchmark ledger and version badge to `v1.0.4` (`165/165 Tests Passing`, `p50=1.620 ms / p95=1.696 ms`, `617.8 req/s`).
+
 ## [1.0.3] - 2026-12-29
 
 ### Added
