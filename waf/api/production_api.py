@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from waf.api.deps import (
@@ -32,6 +32,7 @@ from waf.edge.pipeline import EdgeWAF
 from waf.security.production_security import SecurityConfig, security_headers, validate_production_config
 from waf.storage.async_telemetry import AsyncTelemetryDispatcher
 from waf.storage.production import MemorySecurityStore, SupabaseRESTStore
+from waf.telemetry import PROMETHEUS_CONTENT_TYPE, PrometheusMetricsRegistry
 
 logger = logging.getLogger("swavlamban.waf.api")
 _LiveBroadcastHub = LiveBroadcastHub
@@ -73,6 +74,17 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     )
     telemetry = AsyncTelemetryDispatcher(store, max_queue=queue_size)
     live_hub = LiveBroadcastHub()
+    metrics = PrometheusMetricsRegistry()
+    metrics.register_gauge(
+        "swavlamban_waf_live_ws_clients",
+        "Current number of connected WebSocket SOC clients.",
+        lambda: float(live_hub.connected_count),
+    )
+    metrics.register_gauge(
+        "swavlamban_waf_telemetry_queue_depth",
+        "Current pending events in the async telemetry queue.",
+        lambda: float(telemetry.stats().get("queue_size", 0)),
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -86,7 +98,7 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     cors = list(security.allowed_origins)
     app = FastAPI(
         title="Swavlamban WAF ML API",
-        version="1.0.0",
+        version="1.0.4",
         docs_url=None if is_prod else "/docs",
         lifespan=lifespan,
     )
@@ -104,6 +116,7 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     app.state.telemetry = telemetry
     app.state.security = security
     app.state.live_hub = live_hub
+    app.state.metrics = metrics
 
     dashboard_connect_src = "'self'" if is_prod else "'self' ws: wss:"
     dashboard_csp = (
@@ -136,12 +149,16 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
             "live_ws_clients": live_hub.connected_count,
         }
 
+    @app.get("/metrics")
+    async def prometheus_metrics() -> PlainTextResponse:
+        return PlainTextResponse(metrics.render_prometheus(), media_type=PROMETHEUS_CONTENT_TYPE)
+
     @app.get("/api/release")
     async def release(claims: dict[str, Any] = Depends(require("read:stats"))) -> dict[str, Any]:
         return {
             "phase": 10,
-            "release_line": "v1.0.0",
-            "runtime_version": "1.0.0",
+            "release_line": "v1.0.4",
+            "runtime_version": "1.0.4",
             "model": waf.ml.metadata(),
             "rules": waf.rule_lifecycle.ruleset_metadata(),
             "production_security": {"validated": not findings},
@@ -213,6 +230,12 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
             logger.exception("Security telemetry enqueue failed for request %s", rid)
             if is_prod:
                 raise HTTPException(status_code=503, detail="security telemetry unavailable") from exc
+        metrics.record_inbound(
+            decision=result.decision.value,
+            latency_ms=latency_ms,
+            rule_ids=result.rule_ids,
+            detectors=[signal.detector for signal in result.signals],
+        )
         live_hub.publish({
             "type": "waf_decision",
             "timestamp": time.time(),
@@ -254,6 +277,11 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
             "latency_ms": latency_ms,
         }
         safe_enqueue_audit(telemetry, actor=str(claims["sub"]), action="inspect:outbound", target=rid, outcome=decision, rid=rid)
+        metrics.record_outbound(
+            decision=decision,
+            latency_ms=latency_ms,
+            leak_detected=sig.score >= 0.5,
+        )
         live_hub.publish({"type": "outbound_decision", "timestamp": time.time(), **event})
         return event
 
