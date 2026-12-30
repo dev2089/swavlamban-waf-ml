@@ -98,7 +98,7 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     cors = list(security.allowed_origins)
     app = FastAPI(
         title="Swavlamban WAF ML API",
-        version="1.0.4",
+        version="1.0.5",
         docs_url=None if is_prod else "/docs",
         lifespan=lifespan,
     )
@@ -157,8 +157,8 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     async def release(claims: dict[str, Any] = Depends(require("read:stats"))) -> dict[str, Any]:
         return {
             "phase": 10,
-            "release_line": "v1.0.4",
-            "runtime_version": "1.0.4",
+            "release_line": "v1.0.5",
+            "runtime_version": "1.0.5",
             "model": waf.ml.metadata(),
             "rules": waf.rule_lifecycle.ruleset_metadata(),
             "production_security": {"validated": not findings},

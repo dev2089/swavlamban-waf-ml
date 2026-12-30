@@ -2,6 +2,17 @@
 
 All notable changes to `swavlamban-waf-ml` are documented in this file.
 
+## [1.0.5] - 2026-12-30
+
+### Added
+- **WAF-as-Code Policy Risk Linter (`waf/rules/linter.py`):** Zero-dependency static analyzer detecting ReDoS nested quantifiers, quantified alternations/unbounded wildcards, invalid regex syntax, duplicate rule IDs/patterns, overly broad allowlist rules, and Phase 6 `RuleValidator` violations, plus built-in self-audit (`lint_builtin_engine()`).
+- **OASIS SARIF 2.1.0 Security Audit Exporter (`LintReport.to_sarif()`):** Spec-compliant SARIF 2.1.0 JSON export for policy audits and security dashboards.
+- **Unit & Integration Tests (`tests/test_policy_linter_and_sarif.py`):** 6 new tests verifying built-in engine compliance, ReDoS detection, allowlist/duplicate guards, managed rule validation, and SARIF 2.1.0 round-trip (`171/171` pytest passing).
+
+### Changed
+- Updated `docs/ROADMAP_BACKLOG.md` (ticked off Policy Risk Linter & SARIF 2.1.0 exporter; added 2026 OWASP CRS v4.30+ charset/dotfile guard and RBI/PCI DSS 4.0 compliance mapper).
+- Bumped runtime version to `1.0.5` in `waf/api/production_api.py` and updated `docs/index.html` badge to `v1.0.5` (`171/171 Tests Passing`).
+
 ## [1.0.4] - 2026-12-29
 
 ### Added

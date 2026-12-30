@@ -14,6 +14,7 @@ Every shipped item (`- [x]`) is merged via Pull Request, verified with `compilea
 - [x] **Live Interactive Inspection Workbench (`v1.0.2`)** — Static GitHub Pages site (`docs/index.html`, `docs/site.css`, `docs/site.js`) mirroring inbound normalization, signatures, Luhn checks, and outbound DLP client-side with zero external build steps.
 - [x] **Drop-In Pure ASGI 3.0 Middleware (`v1.0.3`)** — Zero-coupling `waf.middleware.asgi` adapter for FastAPI, Starlette, Quart, and Uvicorn with full inbound/outbound interception tests (`PR #9`).
 - [x] **Zero-Dependency Prometheus / OpenMetrics Telemetry (`v1.0.4`)** — Thread-safe `PrometheusMetricsRegistry` + `GET /metrics` endpoint with latency histograms, decision/rule/detector counters, dynamic gauges, and strict privacy/cardinality guards (zero raw IPs or query strings in labels).
+- [x] **WAF-as-Code Policy Risk Linter & SARIF 2.1.0 Exporter (`v1.0.5`)** — Static ReDoS catastrophic-backtracking checks, duplicate ID/pattern checks, overly broad allowlist blocking, Phase-6 managed rule linting, built-in engine self-audit, and OASIS SARIF 2.1.0 export (`waf/rules/linter.py`, `171/171` tests passing).
 
 ## Competitive Gap Discovery (`@generate-fresh-ideas` + `@get-more-perspectives`)
 
@@ -25,19 +26,18 @@ Every shipped item (`- [x]`) is merged via Pull Request, verified with `compilea
 
 #### P1 — Observability, Benchmarking & Standards
 - [ ] **OWASP CRS v4 Parity & Comparison Harness** — Reproducible benchmark script comparing Swavlamban WAF-ML detection rate, benign FPR, and p95 latency across standardized OWASP CRS v4 attack classes and documenting gaps honestly.
-- [ ] **SARIF / JSON Security Audit Exporter** — CLI command (`swavlamban-waf audit --format sarif`) to export rule validation and red-team test results into standard SARIF 2.1.0 for code-scanning dashboards.
-- [ ] **WAF-as-Code Policy Risk Linter** — Validate YAML/JSON rule bundles for regex ReDoS safety, shadowed rules, missing test fixtures, and overly broad allowlists before deployment.
 
 #### P2 — API Security & WAAP Parity (Wallarm / Cequence / Fastly)
 - [ ] **Passive API Endpoint Discovery & Route Inventory** — Learn observed method/path templates from sanitized traffic with bounded cardinality (`OrderedDict`), surfacing shadow/undocumented endpoints.
 - [ ] **BOLA / IDOR Enumeration Heuristics** — Detect sequential or high-entropy object-ID sweeping patterns per authenticated subject fingerprint without storing raw identifiers.
 - [ ] **Session-Aware ATO & Credential-Stuffing Detector** — Sliding-window login failure burst and distributed source anomaly scoring inspired by Fastly Next-Gen WAF ATO controls.
 
-#### P3 — Edge Defense & Virtual Patching (Cloudflare / Radware / AWS WAF)
+#### P3 — Edge Defense & Virtual Patching (Cloudflare / Radware / AWS WAF / OWASP CRS v4.30+)
 - [ ] **Virtual Patching CVE Rule Pack Generator** — Declarative generator producing signed, rollback-safe virtual patch rules from structured CVE pattern specs with auto-generated regression tests.
 - [ ] **Multipart & File-Upload Content Inspection** — Magic-byte vs. declared `Content-Type` mismatch checks, double-extension detection, and bounded zip-bomb ratio guards.
 - [ ] **Bot & Automation Fingerprint Scoring** — Header-order entropy, missing standard browser header combos, and request-cadence regularity scoring (zero external IP feed dependency).
-
+- [ ] **Multi-Charset Smuggling & Sensitive Dotfile Guard (CRS v4.30+ Parity)** — Block duplicate `_charset_` parameter smuggling, trailing dot/slash upload bypasses (`shell.php/`), and sensitive config/AI dotfiles (`.claude`, `.env`, `.git/config`) while inspecting `application/*+json` payloads.
+- [ ] **Regulator-Ready Compliance Evidence Mapper (RBI / PCI DSS 4.0 / Swavlamban)** — Export timestamped control-mapping reports linking WAF block-mode decisions, DLP rules, and audit trails to RBI, PCI DSS 4.0, and Swavlamban Challenge 3 checkpoints.
 #### P4 — Live Website & Developer Experience
 - [ ] **Interactive Prometheus Scrape & Chart Preview on Live Site** — Extend `docs/` workbench with live client-side telemetry counter simulation showing how `/metrics` updates as visitors test payloads.
 - [ ] **Interactive Rule-Pack Diff & Dry-Run Tester on Live Site** — Let visitors paste custom regex/signature rules and test them against benign + attack samples in-browser with latency readout.
