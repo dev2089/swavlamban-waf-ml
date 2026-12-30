@@ -32,6 +32,7 @@ from waf.edge.pipeline import EdgeWAF
 from waf.security.production_security import SecurityConfig, security_headers, validate_production_config
 from waf.storage.async_telemetry import AsyncTelemetryDispatcher
 from waf.storage.production import MemorySecurityStore, SupabaseRESTStore
+from waf.discovery import APIEndpointInventory, BOLAEnumerationDetector
 from waf.telemetry import PROMETHEUS_CONTENT_TYPE, PrometheusMetricsRegistry
 
 logger = logging.getLogger("swavlamban.waf.api")
@@ -74,6 +75,8 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     )
     telemetry = AsyncTelemetryDispatcher(store, max_queue=queue_size)
     live_hub = LiveBroadcastHub()
+    inventory = APIEndpointInventory()
+    bola_detector = BOLAEnumerationDetector()
     metrics = PrometheusMetricsRegistry()
     metrics.register_gauge(
         "swavlamban_waf_live_ws_clients",
@@ -84,6 +87,11 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
         "swavlamban_waf_telemetry_queue_depth",
         "Current pending events in the async telemetry queue.",
         lambda: float(telemetry.stats().get("queue_size", 0)),
+    )
+    metrics.register_gauge(
+        "swavlamban_waf_discovered_endpoints",
+        "Current number of passively discovered API route templates.",
+        lambda: float(inventory.count),
     )
 
     @asynccontextmanager
@@ -98,7 +106,7 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     cors = list(security.allowed_origins)
     app = FastAPI(
         title="Swavlamban WAF ML API",
-        version="1.0.5",
+        version="1.0.6",
         docs_url=None if is_prod else "/docs",
         lifespan=lifespan,
     )
@@ -117,6 +125,8 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     app.state.security = security
     app.state.live_hub = live_hub
     app.state.metrics = metrics
+    app.state.inventory = inventory
+    app.state.bola_detector = bola_detector
 
     dashboard_connect_src = "'self'" if is_prod else "'self' ws: wss:"
     dashboard_csp = (
@@ -153,12 +163,16 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     async def prometheus_metrics() -> PlainTextResponse:
         return PlainTextResponse(metrics.render_prometheus(), media_type=PROMETHEUS_CONTENT_TYPE)
 
+    @app.get("/api/discovery/inventory")
+    async def discovery_inventory(claims: dict[str, Any] = Depends(require("read:stats"))) -> dict[str, Any]:
+        return inventory.snapshot()
+
     @app.get("/api/release")
     async def release(claims: dict[str, Any] = Depends(require("read:stats"))) -> dict[str, Any]:
         return {
             "phase": 10,
-            "release_line": "v1.0.5",
-            "runtime_version": "1.0.5",
+            "release_line": "v1.0.6",
+            "runtime_version": "1.0.6",
             "model": waf.ml.metadata(),
             "rules": waf.rule_lifecycle.ruleset_metadata(),
             "production_security": {"validated": not findings},
@@ -230,6 +244,16 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
             logger.exception("Security telemetry enqueue failed for request %s", rid)
             if is_prod:
                 raise HTTPException(status_code=503, detail="security telemetry unavailable") from exc
+        inventory.record(
+            method=payload.method.upper(),
+            uri=safe_path(payload.uri),
+            decision=result.decision.value,
+        )
+        bola_detector.record(
+            subject_fingerprint=source_fingerprint(payload.source_ip),
+            method=payload.method.upper(),
+            uri=safe_path(payload.uri),
+        )
         metrics.record_inbound(
             decision=result.decision.value,
             latency_ms=latency_ms,
