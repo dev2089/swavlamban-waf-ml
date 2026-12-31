@@ -75,8 +75,19 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
     )
     telemetry = AsyncTelemetryDispatcher(store, max_queue=queue_size)
     live_hub = LiveBroadcastHub()
-    inventory = APIEndpointInventory()
+    raw_documented = source.get("WAF_DOCUMENTED_ROUTES", "").strip()
+    documented_routes = (
+        [
+            tuple(part.strip().split(None, 1))
+            for part in raw_documented.split(",")
+            if len(part.strip().split(None, 1)) == 2
+        ]
+        if raw_documented
+        else None
+    )
+    inventory = APIEndpointInventory(documented_routes=documented_routes)
     bola_detector = BOLAEnumerationDetector()
+    bola_alerts_total = 0
     metrics = PrometheusMetricsRegistry()
     metrics.register_gauge(
         "swavlamban_waf_live_ws_clients",
@@ -87,6 +98,11 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
         "swavlamban_waf_telemetry_queue_depth",
         "Current pending events in the async telemetry queue.",
         lambda: float(telemetry.stats().get("queue_size", 0)),
+    )
+    metrics.register_gauge(
+        "swavlamban_waf_bola_alerts_total",
+        "Total BOLA/IDOR enumeration signals detected since startup.",
+        lambda: float(bola_alerts_total),
     )
     metrics.register_gauge(
         "swavlamban_waf_discovered_endpoints",
@@ -249,11 +265,15 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
             uri=safe_path(payload.uri),
             decision=result.decision.value,
         )
-        bola_detector.record(
+        nonlocal bola_alerts_total
+        bola_signal = bola_detector.record(
             subject_fingerprint=source_fingerprint(payload.source_ip),
             method=payload.method.upper(),
             uri=safe_path(payload.uri),
         )
+        if bola_signal.detected:
+            bola_alerts_total += 1
+        response["bola"] = bola_signal.to_dict()
         metrics.record_inbound(
             decision=result.decision.value,
             latency_ms=latency_ms,
