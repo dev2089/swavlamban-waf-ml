@@ -15,6 +15,7 @@ Every shipped item (`- [x]`) is merged via Pull Request, verified with `compilea
 - [x] **Drop-In Pure ASGI 3.0 Middleware (`v1.0.3`)** — Zero-coupling `waf.middleware.asgi` adapter for FastAPI, Starlette, Quart, and Uvicorn with full inbound/outbound interception tests (`PR #9`).
 - [x] **Zero-Dependency Prometheus / OpenMetrics Telemetry (`v1.0.4`)** — Thread-safe `PrometheusMetricsRegistry` + `GET /metrics` endpoint with latency histograms, decision/rule/detector counters, dynamic gauges, and strict privacy/cardinality guards (zero raw IPs or query strings in labels).
 - [x] **WAF-as-Code Policy Risk Linter & SARIF 2.1.0 Exporter (`v1.0.5`)** — Static ReDoS catastrophic-backtracking checks, duplicate ID/pattern checks, overly broad allowlist blocking, Phase-6 managed rule linting, built-in engine self-audit, and OASIS SARIF 2.1.0 export (`waf/rules/linter.py`, `171/171` tests passing).
+- [x] **Passive API Endpoint Discovery & BOLA/IDOR Enumeration Heuristics (`v1.0.6`)** — Thread-safe `APIEndpointInventory` with bounded `OrderedDict` LRU and shadow-route detection, privacy-safe `BOLAEnumerationDetector` (SHA-256-hashed object IDs, sequential & high-cardinality sweep detection), `GET /api/discovery/inventory`, and `swavlamban_waf_discovered_endpoints` Prometheus gauge (`waf/discovery/inventory.py`, `178/178` tests passing).
 
 ## Competitive Gap Discovery (`@generate-fresh-ideas` + `@get-more-perspectives`)
 
@@ -25,14 +26,15 @@ Every shipped item (`- [x]`) is merged via Pull Request, verified with `compilea
 ### Queued High-Impact Features (Prioritized)
 
 #### P1 — Observability, Benchmarking & Standards
+- [ ] **Multi-Engine Confusion-Matrix Harness (`wafworth` / GoTestWAF Parity)** — Report Balanced Accuracy, Youden's J index, encoding auto-mutations, and `--fail-under` / `--fail-fp-over` regression gates alongside OWASP CRS v4 parity.
 - [ ] **OWASP CRS v4 Parity & Comparison Harness** — Reproducible benchmark script comparing Swavlamban WAF-ML detection rate, benign FPR, and p95 latency across standardized OWASP CRS v4 attack classes and documenting gaps honestly.
 
 #### P2 — API Security & WAAP Parity (Wallarm / Cequence / Fastly)
-- [ ] **Passive API Endpoint Discovery & Route Inventory** — Learn observed method/path templates from sanitized traffic with bounded cardinality (`OrderedDict`), surfacing shadow/undocumented endpoints.
-- [ ] **BOLA / IDOR Enumeration Heuristics** — Detect sequential or high-entropy object-ID sweeping patterns per authenticated subject fingerprint without storing raw identifiers.
+- [ ] **AI/LLM Prompt Injection & MCP Tool-Call Guardrail (2026 AI WAF Parity)** — Inspect JSON AI/chat and agentic tool-call payloads for prompt injection, jailbreak overrides, system-prompt exfiltration, and unsafe tool-argument smuggling alongside OWASP L7 defense.
 - [ ] **Session-Aware ATO & Credential-Stuffing Detector** — Sliding-window login failure burst and distributed source anomaly scoring inspired by Fastly Next-Gen WAF ATO controls.
 
 #### P3 — Edge Defense & Virtual Patching (Cloudflare / Radware / AWS WAF / OWASP CRS v4.30+)
+- [ ] **Padding-Evasion & Oversized-Body Streaming Guard (React2Shell / CVE-2025-55182 Parity)** — Sliding-window chunked inspection beyond fixed 8 KB–128 KB buffers so padded exploits cannot fail open (`open-appsec` 2026 WAF Comparison finding).
 - [ ] **Virtual Patching CVE Rule Pack Generator** — Declarative generator producing signed, rollback-safe virtual patch rules from structured CVE pattern specs with auto-generated regression tests.
 - [ ] **Multipart & File-Upload Content Inspection** — Magic-byte vs. declared `Content-Type` mismatch checks, double-extension detection, and bounded zip-bomb ratio guards.
 - [ ] **Bot & Automation Fingerprint Scoring** — Header-order entropy, missing standard browser header combos, and request-cadence regularity scoring (zero external IP feed dependency).

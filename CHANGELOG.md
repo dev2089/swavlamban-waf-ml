@@ -2,6 +2,18 @@
 
 All notable changes to `swavlamban-waf-ml` are documented in this file.
 
+## [1.0.6] - 2026-12-30
+
+### Added
+- **Passive API Endpoint Discovery & Shadow-Route Inventory (`waf/discovery/inventory.py`):** Thread-safe `APIEndpointInventory` with `canonicalize_path()` collapsing numeric, UUID, hex, and opaque IDs into bounded templates (`{int}`, `{uuid}`, `{hex}`, `{id}`), LRU eviction (`max_endpoints=1024`), and shadow-endpoint detection against optional documented OpenAPI route sets.
+- **Privacy-Safe BOLA / IDOR Enumeration Detector (`BOLAEnumerationDetector`):** Sliding-window detector tracking truncated SHA-256 object-ID digests (zero raw identifiers or query strings stored) per `(subject_fingerprint, method, template)` with sequential numeric ID sweep and high-cardinality object sweep detection.
+- **Live Discovery API & Telemetry (`waf/api/production_api.py`):** Wired passive discovery and BOLA tracking into `/api/analyze`, added RBAC-protected `GET /api/discovery/inventory`, and exported the `swavlamban_waf_discovered_endpoints` Prometheus gauge.
+- **Unit & Integration Tests (`tests/test_api_discovery_and_bola.py`):** 7 new tests verifying path canonicalization, shadow-API detection, bounded LRU eviction, BOLA sequential/high-cardinality sweeps, privacy guarantees, and FastAPI integration (`178/178` pytest passing).
+
+### Changed
+- Updated `docs/ROADMAP_BACKLOG.md` (ticked off Passive API Endpoint Discovery & BOLA/IDOR Heuristics; added 2026 AI/LLM Prompt Injection & MCP Tool-Call Guardrail).
+- Bumped runtime version to `1.0.6` in `waf/api/production_api.py` and updated `docs/index.html` badge to `v1.0.6` (`178/178 Tests Passing`).
+
 ## [1.0.5] - 2026-12-30
 
 ### Added
