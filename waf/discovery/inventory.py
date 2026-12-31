@@ -5,10 +5,11 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import hashlib
 import re
+import secrets
 import threading
 import time
 from typing import Any, Iterable
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -18,29 +19,43 @@ _HEX_TOKEN_RE = re.compile(r"^[0-9a-fA-F]{16,}$")
 _OPAQUE_ID_RE = re.compile(r"^(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9_-]{16,}$")
 _PARAM_PLACEHOLDER_RE = re.compile(r"^\{[^{}]+\}$")
 
+
 def _normalize_documented_template(template: str) -> str:
     parts = [seg for seg in template.split("/") if seg]
     if not parts:
         return "/"
     return "/" + "/".join("{param}" if _PARAM_PLACEHOLDER_RE.match(seg) else seg for seg in parts)
 
-def canonicalize_path(uri: str) -> tuple[str, tuple[str, ...]]:
-    """Strip query/fragment and collapse dynamic path IDs into bounded route templates.
 
+def canonicalize_path(uri: str) -> tuple[str, tuple[str, ...]]:
+    """Strip query/fragment, decode percent-encoding, and collapse dynamic IDs into bounded templates.
+
+    Handles malformed absolute URIs gracefully without raising ``ValueError``.
     Returns ``(template_path, extracted_object_ids)``.
     """
     raw = str(uri or "/").strip()
-    path = urlsplit(raw).path or "/"
+    try:
+        path = urlsplit(raw).path or "/"
+    except ValueError:
+        no_query = raw.split("?", 1)[0].split("#", 1)[0]
+        if "://" in no_query:
+            after_scheme = no_query.split("://", 1)[1]
+            path = "/" + after_scheme.split("/", 1)[1] if "/" in after_scheme else "/"
+        else:
+            path = no_query or "/"
     if not path.startswith("/"):
         path = "/" + path
 
-    segments = [seg for seg in path.split("/") if seg]
-    if not segments:
+    raw_segments = [seg for seg in path.split("/") if seg]
+    if not raw_segments:
         return "/", ()
 
     template_parts: list[str] = []
     extracted_ids: list[str] = []
-    for seg in segments:
+    for raw_seg in raw_segments:
+        seg = unquote(raw_seg)
+        if "%" in seg:
+            seg = unquote(seg)
         if _INT_RE.match(seg):
             template_parts.append("{int}")
             extracted_ids.append(seg)
@@ -103,10 +118,18 @@ class APIEndpointInventory:
         self._endpoints: OrderedDict[tuple[str, str], EndpointRecord] = OrderedDict()
         self._documented: set[tuple[str, str]] | None = None
         if documented_routes is not None:
-            self._documented = {
-                (str(method).upper().strip(), _normalize_documented_template(canonicalize_path(route)[0]))
-                for method, route in documented_routes
-            }
+            self.set_documented_routes(documented_routes)
+
+    def set_documented_routes(self, documented_routes: Iterable[tuple[str, str]]) -> None:
+        """Load or replace the documented route allowlist and recompute shadow flags."""
+        normalized = {
+            (str(method).upper().strip(), _normalize_documented_template(canonicalize_path(route)[0]))
+            for method, route in documented_routes
+        }
+        with self._lock:
+            self._documented = normalized
+            for (verb, template), rec in self._endpoints.items():
+                rec.shadow = (verb, _normalize_documented_template(template)) not in normalized
 
     @property
     def count(self) -> int:
@@ -130,7 +153,10 @@ class APIEndpointInventory:
         with self._lock:
             rec = self._endpoints.get(key)
             if rec is None:
-                is_shadow = self._documented is not None and (verb, _normalize_documented_template(template)) not in self._documented
+                is_shadow = (
+                    self._documented is not None
+                    and (verb, _normalize_documented_template(template)) not in self._documented
+                )
                 rec = EndpointRecord(
                     method=verb,
                     template=template,
@@ -192,14 +218,24 @@ class BOLASignal:
     sequential_run_length: int
     template: str
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "detected": self.detected,
+            "reason": self.reason,
+            "score": self.score,
+            "distinct_object_count": self.distinct_object_count,
+            "sequential_run_length": self.sequential_run_length,
+            "template": self.template,
+        }
+
 
 class _SubjectWindow:
-    __slots__ = ("seen_hashes", "last_numeric_ts", "last_numeric_val", "sequential_run")
+    __slots__ = ("seen_hashes", "last_numeric_ts", "last_masked_numeric", "sequential_run")
 
     def __init__(self) -> None:
         self.seen_hashes: dict[str, float] = {}
         self.last_numeric_ts: float = 0.0
-        self.last_numeric_val: int | None = None
+        self.last_masked_numeric: int | None = None
         self.sequential_run: int = 0
 
 
@@ -211,8 +247,8 @@ class BOLAEnumerationDetector:
     """Privacy-safe BOLA/IDOR object-ID enumeration detector.
 
     Tracks per-(subject_fingerprint, method, template) distinct object IDs as
-    irreversible truncated SHA-256 digests (never storing raw object identifiers)
-    and flags high-cardinality object sweeping or sequential numeric traversal.
+    irreversible truncated SHA-256 digests and masks numeric delta state with a
+    per-instance random offset so raw object identifiers are never retained.
     """
 
     def __init__(
@@ -235,6 +271,7 @@ class BOLAEnumerationDetector:
         self._sequential_threshold = int(sequential_threshold)
         self._max_subjects = int(max_subjects)
         self._max_hashes_per_subject = int(max_hashes_per_subject)
+        self._numeric_offset = secrets.randbits(63) | 1
         self._lock = threading.Lock()
         self._state: OrderedDict[tuple[str, str, str], _SubjectWindow] = OrderedDict()
 
@@ -268,7 +305,11 @@ class BOLAEnumerationDetector:
         key = (str(subject_fingerprint or "anonymous")[:64], verb, template)
         obj_token = "|".join(extracted_ids)
         obj_hash = _hash_object_id(obj_token)
-        numeric_val = int(extracted_ids[-1]) if _INT_RE.match(extracted_ids[-1]) else None
+        masked_numeric = (
+            int(extracted_ids[-1]) + self._numeric_offset
+            if _INT_RE.match(extracted_ids[-1])
+            else None
+        )
 
         with self._lock:
             bucket = self._state.get(key)
@@ -287,20 +328,20 @@ class BOLAEnumerationDetector:
                 oldest_hash = min(bucket.seen_hashes, key=bucket.seen_hashes.__getitem__)
                 del bucket.seen_hashes[oldest_hash]
 
-            if numeric_val is not None:
-                if bucket.last_numeric_val is not None and bucket.last_numeric_ts >= cutoff:
-                    delta = numeric_val - bucket.last_numeric_val
+            if masked_numeric is not None:
+                if bucket.last_masked_numeric is not None and bucket.last_numeric_ts >= cutoff:
+                    delta = masked_numeric - bucket.last_masked_numeric
                     if delta in (1, -1):
                         bucket.sequential_run += 1
                     elif delta != 0:
                         bucket.sequential_run = 1
                 else:
                     bucket.sequential_run = 1
-                bucket.last_numeric_val = numeric_val
+                bucket.last_masked_numeric = masked_numeric
                 bucket.last_numeric_ts = ts
             else:
                 bucket.sequential_run = 0
-                bucket.last_numeric_val = None
+                bucket.last_masked_numeric = None
                 bucket.last_numeric_ts = 0.0
 
             distinct_count = len(bucket.seen_hashes)
