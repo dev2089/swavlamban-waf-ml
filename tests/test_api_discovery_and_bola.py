@@ -214,3 +214,14 @@ def test_production_api_shadow_detection_and_bola_signal_published():
         assert inv_res.status_code == 200
         assert inv_res.json()["shadow_endpoints"] == 1
         assert "swavlamban_waf_bola_alerts_total 1" in client.get("/metrics").text
+
+
+def test_bola_detector_ignores_ping_pong_and_expires_slow_run():
+    detector = BOLAEnumerationDetector(window_seconds=10.0, distinct_threshold=20, sequential_threshold=4)
+    for idx, obj_id in enumerate((10, 11, 10, 11, 10, 11)):
+        sig = detector.record("subj-pingpong", "GET", f"/api/v1/items/{obj_id}", now=100.0 + idx)
+        assert sig.detected is False
+
+    for step in range(5):
+        sig = detector.record("subj-slow", "GET", f"/api/v1/items/{100 + step}", now=200.0 + step * 6.0)
+        assert sig.detected is False
