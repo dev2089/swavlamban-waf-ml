@@ -26,6 +26,7 @@ Every shipped item (`- [x]`) is merged via Pull Request, verified with `compilea
 ### Queued High-Impact Features (Prioritized)
 
 #### P1 — Observability, Benchmarking & Standards
+- [ ] **Multi-Engine Confusion-Matrix Harness (`wafworth` / GoTestWAF Parity)** — Report Balanced Accuracy, Youden's J index, encoding auto-mutations, and `--fail-under` / `--fail-fp-over` regression gates alongside OWASP CRS v4 parity.
 - [ ] **OWASP CRS v4 Parity & Comparison Harness** — Reproducible benchmark script comparing Swavlamban WAF-ML detection rate, benign FPR, and p95 latency across standardized OWASP CRS v4 attack classes and documenting gaps honestly.
 
 #### P2 — API Security & WAAP Parity (Wallarm / Cequence / Fastly)
@@ -33,6 +34,7 @@ Every shipped item (`- [x]`) is merged via Pull Request, verified with `compilea
 - [ ] **Session-Aware ATO & Credential-Stuffing Detector** — Sliding-window login failure burst and distributed source anomaly scoring inspired by Fastly Next-Gen WAF ATO controls.
 
 #### P3 — Edge Defense & Virtual Patching (Cloudflare / Radware / AWS WAF / OWASP CRS v4.30+)
+- [ ] **Padding-Evasion & Oversized-Body Streaming Guard (React2Shell / CVE-2025-55182 Parity)** — Sliding-window chunked inspection beyond fixed 8 KB–128 KB buffers so padded exploits cannot fail open (`open-appsec` 2026 WAF Comparison finding).
 - [ ] **Virtual Patching CVE Rule Pack Generator** — Declarative generator producing signed, rollback-safe virtual patch rules from structured CVE pattern specs with auto-generated regression tests.
 - [ ] **Multipart & File-Upload Content Inspection** — Magic-byte vs. declared `Content-Type` mismatch checks, double-extension detection, and bounded zip-bomb ratio guards.
 - [ ] **Bot & Automation Fingerprint Scoring** — Header-order entropy, missing standard browser header combos, and request-cadence regularity scoring (zero external IP feed dependency).
