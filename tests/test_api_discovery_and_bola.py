@@ -140,4 +140,77 @@ def test_production_api_discovery_inventory_endpoint_and_privacy():
 
         metrics_res = client.get("/metrics")
         assert metrics_res.status_code == 200
-        assert "swavlamban_waf_discovered_endpoints" in metrics_res.text"
+        assert "swavlamban_waf_discovered_endpoints" in metrics_res.text
+
+
+def test_inventory_normalizes_openapi_placeholders_for_shadow_comparison():
+    inv = APIEndpointInventory(
+        documented_routes=[("GET", "/api/v1/users/{user_id}/orders/{order_uuid}")]
+    )
+    rec = inv.record(
+        "GET",
+        "/api/v1/users/42/orders/550e8400-e29b-41d4-a716-446655440000",
+        decision="allow",
+        now=500.0,
+    )
+    assert rec.shadow is False
+    assert inv.shadow_endpoints() == []
+
+
+def test_canonicalize_path_handles_malformed_uris_and_percent_encoding():
+    tpl_bad, ids_bad = canonicalize_path("http://[invalid-host/api/v1/items/77?x=1")
+    assert tpl_bad == "/api/v1/items/{int}"
+    assert ids_bad == ("77",)
+
+    tpl_enc, ids_enc = canonicalize_path("/api/v1/users/%31%32%33")
+    assert tpl_enc == "/api/v1/users/{int}"
+    assert ids_enc == ("123",)
+
+    tpl_denc, ids_denc = canonicalize_path("/api/v1/users/%2534%2535")
+    assert tpl_denc == "/api/v1/users/{int}"
+    assert ids_denc == ("45",)
+
+
+def test_bola_detector_masks_numeric_state_and_detects_encoded_sweep():
+    detector = BOLAEnumerationDetector(window_seconds=60.0, distinct_threshold=20, sequential_threshold=5)
+    for i in range(100, 105):
+        encoded = "".join(f"%{ord(ch):02X}" for ch in str(i))
+        sig = detector.record("subj-enc", "GET", f"/api/v1/records/{encoded}", now=3000.0 + i)
+    assert sig.detected is True
+    assert sig.reason == "bola_sequential_id_enumeration"
+    bucket = next(iter(detector._state.values()))
+    assert bucket.last_masked_numeric != 104
+
+
+def test_production_api_shadow_detection_and_bola_signal_published():
+    secret = "test-secret-discovery-key-1234567890"
+    app = create_app(
+        env={
+            "WAF_ENV": "development",
+            "WAF_AUTH_SECRET": secret,
+            "WAF_DOCUMENTED_ROUTES": "GET /api/v1/customers/{id}",
+        }
+    )
+    with TestClient(app) as client:
+        headers = _auth_header(secret, role="admin")
+        last = None
+        for idx in range(20, 25):
+            last = client.post(
+                "/api/analyze",
+                headers=headers,
+                json={
+                    "method": "GET",
+                    "uri": f"/api/internal/invoices/{idx}",
+                    "headers": {"User-Agent": "pytest"},
+                    "body": "",
+                    "source_ip": "198.51.100.77",
+                },
+            )
+            assert last.status_code == 200
+        assert last.json()["bola"]["detected"] is True
+        assert last.json()["bola"]["reason"] == "bola_sequential_id_enumeration"
+
+        inv_res = client.get("/api/discovery/inventory", headers=headers)
+        assert inv_res.status_code == 200
+        assert inv_res.json()["shadow_endpoints"] == 1
+        assert "swavlamban_waf_bola_alerts_total 1" in client.get("/metrics").text
