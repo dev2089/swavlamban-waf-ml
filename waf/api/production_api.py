@@ -266,14 +266,15 @@ def create_app(*, env: dict[str, str] | None = None) -> FastAPI:
             decision=result.decision.value,
         )
         nonlocal bola_alerts_total
-        bola_signal = bola_detector.record(
-            subject_fingerprint=source_fingerprint(payload.source_ip),
-            method=payload.method.upper(),
-            uri=safe_path(payload.uri),
-        )
-        if bola_signal.detected:
-            bola_alerts_total += 1
-        response["bola"] = bola_signal.to_dict()
+        if payload.source_ip and str(payload.source_ip).strip():
+            bola_signal = bola_detector.record(
+                subject_fingerprint=source_fingerprint(payload.source_ip),
+                method=payload.method.upper(),
+                uri=payload.uri,
+            )
+            if bola_signal.detected:
+                bola_alerts_total += 1
+            response["bola"] = bola_signal.to_dict()
         metrics.record_inbound(
             decision=result.decision.value,
             latency_ms=latency_ms,
