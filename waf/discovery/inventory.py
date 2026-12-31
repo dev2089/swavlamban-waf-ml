@@ -230,13 +230,15 @@ class BOLASignal:
 
 
 class _SubjectWindow:
-    __slots__ = ("seen_hashes", "last_numeric_ts", "last_masked_numeric", "sequential_run")
+    __slots__ = ("seen_hashes", "last_numeric_ts", "last_masked_numeric", "sequential_run", "sequential_dir", "sequential_run_start_ts")
 
     def __init__(self) -> None:
         self.seen_hashes: dict[str, float] = {}
         self.last_numeric_ts: float = 0.0
         self.last_masked_numeric: int | None = None
         self.sequential_run: int = 0
+        self.sequential_dir: int = 0
+        self.sequential_run_start_ts: float = 0.0
 
 
 def _hash_object_id(raw_id: str) -> str:
@@ -329,18 +331,35 @@ class BOLAEnumerationDetector:
                 del bucket.seen_hashes[oldest_hash]
 
             if masked_numeric is not None:
-                if bucket.last_masked_numeric is not None and bucket.last_numeric_ts >= cutoff:
+                within_window = (
+                    bucket.last_masked_numeric is not None
+                    and bucket.last_numeric_ts >= cutoff
+                    and bucket.sequential_run_start_ts >= cutoff
+                )
+                if within_window:
                     delta = masked_numeric - bucket.last_masked_numeric
                     if delta in (1, -1):
-                        bucket.sequential_run += 1
+                        if bucket.sequential_dir in (0, delta):
+                            bucket.sequential_run += 1
+                            bucket.sequential_dir = delta
+                        else:
+                            bucket.sequential_run = 2
+                            bucket.sequential_dir = delta
+                            bucket.sequential_run_start_ts = bucket.last_numeric_ts
                     elif delta != 0:
                         bucket.sequential_run = 1
+                        bucket.sequential_dir = 0
+                        bucket.sequential_run_start_ts = ts
                 else:
                     bucket.sequential_run = 1
+                    bucket.sequential_dir = 0
+                    bucket.sequential_run_start_ts = ts
                 bucket.last_masked_numeric = masked_numeric
                 bucket.last_numeric_ts = ts
             else:
                 bucket.sequential_run = 0
+                bucket.sequential_dir = 0
+                bucket.sequential_run_start_ts = 0.0
                 bucket.last_masked_numeric = None
                 bucket.last_numeric_ts = 0.0
 
