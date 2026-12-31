@@ -16,7 +16,13 @@ _UUID_RE = re.compile(
 _INT_RE = re.compile(r"^\d+$")
 _HEX_TOKEN_RE = re.compile(r"^[0-9a-fA-F]{16,}$")
 _OPAQUE_ID_RE = re.compile(r"^(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9_-]{16,}$")
+_PARAM_PLACEHOLDER_RE = re.compile(r"^\{[^{}]+\}$")
 
+def _normalize_documented_template(template: str) -> str:
+    parts = [seg for seg in template.split("/") if seg]
+    if not parts:
+        return "/"
+    return "/" + "/".join("{param}" if _PARAM_PLACEHOLDER_RE.match(seg) else seg for seg in parts)
 
 def canonicalize_path(uri: str) -> tuple[str, tuple[str, ...]]:
     """Strip query/fragment and collapse dynamic path IDs into bounded route templates.
@@ -98,7 +104,7 @@ class APIEndpointInventory:
         self._documented: set[tuple[str, str]] | None = None
         if documented_routes is not None:
             self._documented = {
-                (str(method).upper().strip(), canonicalize_path(route)[0])
+                (str(method).upper().strip(), _normalize_documented_template(canonicalize_path(route)[0]))
                 for method, route in documented_routes
             }
 
@@ -124,7 +130,7 @@ class APIEndpointInventory:
         with self._lock:
             rec = self._endpoints.get(key)
             if rec is None:
-                is_shadow = self._documented is not None and key not in self._documented
+                is_shadow = self._documented is not None and (verb, _normalize_documented_template(template)) not in self._documented
                 rec = EndpointRecord(
                     method=verb,
                     template=template,
@@ -188,12 +194,12 @@ class BOLASignal:
 
 
 class _SubjectWindow:
-    __slots__ = ("seen_hashes", "numeric_deltas", "last_numeric_hash_int", "sequential_run")
+    __slots__ = ("seen_hashes", "last_numeric_ts", "last_numeric_val", "sequential_run")
 
     def __init__(self) -> None:
         self.seen_hashes: dict[str, float] = {}
-        self.numeric_deltas: list[tuple[float, int]] = []
-        self.last_numeric_hash_int: int | None = None
+        self.last_numeric_ts: float = 0.0
+        self.last_numeric_val: int | None = None
         self.sequential_run: int = 0
 
 
@@ -282,22 +288,20 @@ class BOLAEnumerationDetector:
                 del bucket.seen_hashes[oldest_hash]
 
             if numeric_val is not None:
-                bucket.numeric_deltas = [
-                    (seen_ts, delta) for seen_ts, delta in bucket.numeric_deltas if seen_ts >= cutoff
-                ]
-                if bucket.last_numeric_hash_int is not None:
-                    delta = numeric_val - bucket.last_numeric_hash_int
+                if bucket.last_numeric_val is not None and bucket.last_numeric_ts >= cutoff:
+                    delta = numeric_val - bucket.last_numeric_val
                     if delta in (1, -1):
                         bucket.sequential_run += 1
-                        bucket.numeric_deltas.append((ts, delta))
                     elif delta != 0:
                         bucket.sequential_run = 1
                 else:
                     bucket.sequential_run = 1
-                bucket.last_numeric_hash_int = numeric_val
+                bucket.last_numeric_val = numeric_val
+                bucket.last_numeric_ts = ts
             else:
                 bucket.sequential_run = 0
-                bucket.last_numeric_hash_int = None
+                bucket.last_numeric_val = None
+                bucket.last_numeric_ts = 0.0
 
             distinct_count = len(bucket.seen_hashes)
             seq_run = bucket.sequential_run
