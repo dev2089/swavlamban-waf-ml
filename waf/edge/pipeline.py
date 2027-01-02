@@ -34,8 +34,7 @@ def _is_ai_or_mcp_request(request: RequestEnvelope) -> bool:
     lower_path = request.path.lower()
     if any(tok in lower_path for tok in _AI_MCP_PATH_TOKENS):
         return True
-    head = request.body[:4096]
-    if b'"tools/call"' in head or b'"jsonrpc"' in head:
+    if b'"tools/call"' in request.body or b'"jsonrpc"' in request.body:
         return True
     return False
 
@@ -64,7 +63,23 @@ class EdgeWAF:
                         confidence=pad_res.risk_score,
                         reasons=tuple(f"padding_guard:{rid}" for rid in pad_res.matched_rules),
                         rule_ids=pad_res.matched_rules,
-                        metadata={"payload_offset": pad_res.payload_offset, "scanned_bytes": pad_res.scanned_bytes},
+                        metadata={"payload_offset": pad_res.payload_offset, "scanned_bytes": pad_res.scanned_bytes, "truncated": pad_res.truncated},
+                    )
+                )
+            elif pad_res.truncated:
+                # Fail closed when body exceeds PaddingEvasionGuard max_scan_bytes cap.
+                extra_signals.append(
+                    DetectionSignal(
+                        detector="padding_evasion_guard",
+                        score=0.92,
+                        confidence=0.92,
+                        reasons=("padding_guard:incomplete_scan_truncated",),
+                        rule_ids=("PAD-LIMIT-TRUNC",),
+                        metadata={
+                            "scanned_bytes": pad_res.scanned_bytes,
+                            "total_bytes": pad_res.total_bytes,
+                            "truncated": True,
+                        },
                     )
                 )
         if len(request.body) > self.config.max_body_bytes:
