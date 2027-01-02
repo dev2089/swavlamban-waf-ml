@@ -176,6 +176,10 @@ class AIGuardrail:
             else None
         )
 
+    @property
+    def max_inspect_chars(self) -> int:
+        return self._max_inspect_chars
+
     def _scan_text(self, text: str, location: str, matches: list[GuardrailMatch]) -> bool:
         truncated = len(text) > self._max_inspect_chars
         clipped = text[: self._max_inspect_chars]
