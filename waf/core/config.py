@@ -25,7 +25,7 @@ class WAFConfig:
     auth_required: bool = False
     retention_days: int = 30
     model_artifact: str = "models/phase4_models.joblib"
-
+    allowed_mcp_tools: tuple[str, ...] | None = None
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "WAFConfig":
         e = os.environ if env is None else env
@@ -65,6 +65,12 @@ class WAFConfig:
             raise ValueError("production requires persistent WAF_STORAGE_BACKEND")
         if environment == "production" and not auth_required:
             raise ValueError("production requires WAF_AUTH_REQUIRED")
+        raw_mcp = e.get("WAF_ALLOWED_MCP_TOOLS")
+        allowed_mcp = (
+            tuple(t.strip() for t in raw_mcp.split(",") if t.strip())
+            if raw_mcp is not None and raw_mcp.strip()
+            else None
+        )
         return cls(
             e.get("WAF_PIPELINE_VERSION", "phase3"),
             bounded_float("WAF_BLOCK_THRESHOLD", 0.80),
@@ -82,4 +88,5 @@ class WAFConfig:
             auth_required,
             retention_days,
             e.get("WAF_MODEL_ARTIFACT", "models/phase4_models.joblib"),
+            allowed_mcp,
         )

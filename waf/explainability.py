@@ -133,6 +133,22 @@ def _detector_contributions(result: DecisionResult) -> list[dict[str, Any]]:
             for signal in signals
         ]
 
+    guardrail_signals = [
+        s for s in signals if s.detector in {"ai_guardrail", "padding_evasion_guard"} and s.rule_ids
+    ]
+    if guardrail_signals:
+        top_guard = max(guardrail_signals, key=lambda s: s.score)
+        return [
+            {
+                "detector": signal.detector,
+                "score": signal.score,
+                "confidence": signal.confidence,
+                "risk_contribution": round(signal.score, 6) if signal is top_guard else 0.0,
+                "reasons": list(signal.reasons),
+                "rule_ids": list(signal.rule_ids),
+            }
+            for signal in signals
+        ]
     weights = {
         "supervised-v1": 0.45,
         "unsupervised-oneclasssvm-v1": 0.25,
@@ -230,8 +246,16 @@ def build_decision_evidence(
 
 def _human_explanation(result: DecisionResult, groups: dict[str, dict[str, Any]]) -> str:
     active = [name for name, value in groups.items() if value["active_features"]]
+    sig = next((s for s in result.signals if s.detector == "open-source-waf-rules" and s.rule_ids), None)
+    if sig is not None:
+        return f"Decision {result.decision.value}: signature rule(s) {', '.join(sig.rule_ids)} matched; risk was forced to 1.0 by edge policy."
+    guardrails = [s for s in result.signals if s.detector in {"ai_guardrail", "padding_evasion_guard"} and s.rule_ids]
+    if guardrails:
+        matched_ids = tuple(dict.fromkeys(rid for s in guardrails for rid in s.rule_ids))
+        detectors = ", ".join(dict.fromkeys(s.detector for s in guardrails))
+        return f"Decision {result.decision.value}: guardrail detector(s) {detectors} matched rule(s) {', '.join(matched_ids)}; risk set to {result.risk_score:.6f} by edge policy."
     if result.rule_ids:
-        return f"Decision {result.decision.value}: signature rule(s) {', '.join(result.rule_ids)} matched; risk was forced to 1.0 by edge policy."
+        return f"Decision {result.decision.value}: rule(s) {', '.join(result.rule_ids)} matched; risk set to {result.risk_score:.6f}."
     if active:
         return f"Decision {result.decision.value}: model and behavioural signals combined to risk {result.risk_score:.6f}; active feature groups: {', '.join(active)}."
     return f"Decision {result.decision.value}: no signature rule matched and model signals combined to risk {result.risk_score:.6f}."

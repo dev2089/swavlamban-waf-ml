@@ -26,6 +26,11 @@ class EdgeDecisionPolicy:
             risk = max((s.score for s in signals), default=0.0) * 0.35 + weighted * 0.65
             if behaviour is not None and behaviour.score >= 0.85:
                 risk = max(risk, behaviour.score * 0.90)
+            guardrail_risk = max(
+                (s.score for s in signals if s.detector in {"ai_guardrail", "padding_evasion_guard"} and s.rule_ids),
+                default=0.0,
+            )
+            risk = max(risk, guardrail_risk)
         if risk >= self.block_threshold:
             decision = Decision.BLOCK
         elif risk >= self.alert_threshold:
