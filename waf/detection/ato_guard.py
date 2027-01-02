@@ -100,6 +100,7 @@ class ATOGuard:
         password_spray_sources: int = 3,
         max_sources: int = 4096,
         max_accounts: int = 4096,
+        max_events_per_key: int = 64,
         salt: str | None = None,
     ) -> None:
         if window_seconds <= 0:
@@ -108,12 +109,20 @@ class ATOGuard:
             raise ValueError("thresholds must be >= 2")
         if max_sources <= 0 or max_accounts <= 0:
             raise ValueError("max_sources and max_accounts must be positive")
+        if max_events_per_key < 2:
+            raise ValueError("max_events_per_key must be >= 2")
         self._window = float(window_seconds)
         self._brute_threshold = int(brute_force_threshold)
         self._stuffing_accounts = int(credential_stuffing_accounts)
         self._spray_sources = int(password_spray_sources)
         self._max_sources = int(max_sources)
         self._max_accounts = int(max_accounts)
+        self._max_events_per_key = max(
+            int(max_events_per_key),
+            self._brute_threshold,
+            self._stuffing_accounts,
+            self._spray_sources,
+        )
         self._salt = salt if salt is not None else secrets.token_hex(16)
         self._lock = threading.Lock()
         # source_hash -> deque[(ts, account_hash)]
@@ -132,14 +141,18 @@ class ATOGuard:
         while entries and entries[0][0] < cutoff:
             entries.popleft()
 
-    @staticmethod
-    def _touch_lru(store: OrderedDict[str, deque[tuple[float, str]]], key: str, max_size: int) -> deque[tuple[float, str]]:
+    def _touch_lru(
+        self,
+        store: OrderedDict[str, deque[tuple[float, str]]],
+        key: str,
+        max_size: int,
+    ) -> deque[tuple[float, str]]:
         if key in store:
             store.move_to_end(key)
             return store[key]
         while len(store) >= max_size:
             store.popitem(last=False)
-        dq: deque[tuple[float, str]] = deque()
+        dq: deque[tuple[float, str]] = deque(maxlen=self._max_events_per_key)
         store[key] = dq
         return dq
 
@@ -164,9 +177,23 @@ class ATOGuard:
                 src_dq = self._by_source.get(src_hash)
                 if src_dq is not None:
                     self._prune(src_dq, cutoff)
+                    if len({a for _, a in src_dq}) < self._stuffing_accounts:
+                        self._by_source[src_hash] = deque(
+                            (item for item in src_dq if item[1] != acct_hash),
+                            maxlen=self._max_events_per_key,
+                        )
+                        if not self._by_source[src_hash]:
+                            del self._by_source[src_hash]
                 acct_dq = self._by_account.get(acct_hash)
                 if acct_dq is not None:
                     self._prune(acct_dq, cutoff)
+                    if len({s for _, s in acct_dq}) < self._spray_sources:
+                        self._by_account[acct_hash] = deque(
+                            (item for item in acct_dq if item[1] != src_hash),
+                            maxlen=self._max_events_per_key,
+                        )
+                        if not self._by_account[acct_hash]:
+                            del self._by_account[acct_hash]
                 return ATODecision("allow", False, 0.0, (), (), 0, 0, 0, 0)
 
             src_dq = self._touch_lru(self._by_source, src_hash, self._max_sources)
@@ -253,6 +280,7 @@ class ATOGuard:
                 "tracked_accounts": len(self._by_account),
                 "max_sources": self._max_sources,
                 "max_accounts": self._max_accounts,
+                "max_events_per_key": self._max_events_per_key,
                 "total_events": self._total_events,
                 "total_blocks": self._total_blocks,
             }
