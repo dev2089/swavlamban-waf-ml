@@ -76,3 +76,22 @@ def test_auth_path_and_identity_extraction_helpers():
     assert extract_auth_identity(b'{"email":"Alice@Example.com","password":"x"}') == "alice@example.com"
     assert extract_auth_identity("username=Bob&password=secret") == "bob"
     assert extract_auth_identity("") is None
+
+def test_successful_login_clears_single_account_streak_and_caps_per_key_history():
+    guard = ATOGuard(window_seconds=60.0, brute_force_threshold=5, max_events_per_key=16)
+    t0 = 4000.0
+    for i in range(4):
+        guard.record_auth_attempt("198.51.100.5", "carol@example.com", success=False, now=t0 + i)
+    ok = guard.record_auth_attempt("198.51.100.5", "carol@example.com", success=True, now=t0 + 4)
+    assert ok.decision == "allow"
+    # Single mistype after successful login must NOT trigger brute-force block.
+    mistype = guard.record_auth_attempt("198.51.100.5", "carol@example.com", success=False, now=t0 + 5)
+    assert mistype.blocked is False
+    assert mistype.account_failures == 1
+
+    # Verify per-key deque length is strictly capped under high-rate bursts.
+    for i in range(100):
+        guard.record_auth_attempt("198.51.100.99", "burst@example.com", success=False, now=t0 + 10 + i * 0.01)
+    assert guard.stats()["max_events_per_key"] == 16
+    assert all(len(dq) <= 16 for dq in guard._by_source.values())
+    assert all(len(dq) <= 16 for dq in guard._by_account.values())
