@@ -52,3 +52,11 @@ def test_allows_large_benign_json_body_and_enforces_max_scan_cap():
     assert res_huge.truncated is True
     assert res_huge.scanned_bytes == 65536
     assert res_huge.total_bytes == 100000
+
+def test_catches_sqli_split_across_window_by_over_512_spaces():
+    guard = PaddingEvasionGuard(chunk_bytes=4096, overlap_bytes=256)
+    prefix = b"a" * 4079 + b" "
+    body = prefix + b"UNION" + (b" " * 700) + b"SELECT username,password FROM users"
+    res = guard.scan_body(body)
+    assert res.blocked is True
+    assert "PAD-SQLI-001" in res.matched_rules
