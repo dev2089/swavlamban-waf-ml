@@ -94,6 +94,7 @@ def run_owasp_crs_benchmark(
     """Execute the OWASP CRS v4 parity benchmark and return full confusion-matrix metrics."""
     waf = EdgeWAF(WAFConfig())
     tp = fp = tn = fn = 0
+    decision_counts = {"block": 0, "alert": 0, "allow": 0}
     latencies_ms: list[float] = []
     per_category: dict[str, dict[str, int]] = {}
     false_negatives: list[str] = []
@@ -113,7 +114,9 @@ def run_owasp_crs_benchmark(
         t0 = time.perf_counter()
         result = waf.analyze(env)
         latencies_ms.append((time.perf_counter() - t0) * 1000.0)
-        flagged = result.decision is Decision.BLOCK
+        decision_key = result.decision.value.lower()
+        decision_counts[decision_key] = decision_counts.get(decision_key, 0) + 1
+        flagged = result.decision in (Decision.BLOCK, Decision.ALERT)
 
         cat_stats = per_category.setdefault(case.category, {"total": 0, "tp": 0, "fp": 0, "tn": 0, "fn": 0})
         cat_stats["total"] += 1
@@ -150,6 +153,7 @@ def run_owasp_crs_benchmark(
     return {
         "total_cases": len(cases_to_run),
         "confusion_matrix": {"tp": tp, "fp": fp, "tn": tn, "fn": fn},
+        "decision_breakdown": decision_counts,
         "metrics": {
             "detection_rate_tpr": round(tpr, 4),
             "false_positive_rate_fpr": round(fpr, 4),
