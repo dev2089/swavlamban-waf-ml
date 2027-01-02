@@ -15,6 +15,30 @@ from waf.ml.outbound import ResponseEnvelope
 from waf.rules.lifecycle import RuleLifecycleManager
 
 
+_AI_MCP_PATH_TOKENS: tuple[str, ...] = (
+    "/chat",
+    "/completions",
+    "/messages",
+    "/mcp",
+    "/tools",
+    "/llm",
+    "/prompt",
+    "/agent",
+    "/generate",
+    "/responses",
+)
+
+
+def _is_ai_or_mcp_request(request: RequestEnvelope) -> bool:
+    """Return True when the request targets an AI/LLM/MCP endpoint or carries an MCP JSON-RPC call."""
+    lower_path = request.path.lower()
+    if any(tok in lower_path for tok in _AI_MCP_PATH_TOKENS):
+        return True
+    head = request.body[:4096]
+    if b'"tools/call"' in head or b'"jsonrpc"' in head:
+        return True
+    return False
+
 class EdgeWAF:
     """Phase 10 live path: signatures + four request ML detectors + outbound response ML."""
 
@@ -25,7 +49,7 @@ class EdgeWAF:
         self.signature_detector = OpenSourceWAFRuleEngine(self.rule_lifecycle)
         self.ml = load_runtime(self.config.model_artifact)
         self.policy = EdgeDecisionPolicy(config.block_threshold, config.alert_threshold)
-        self.ai_guardrail = AIGuardrail()
+        self.ai_guardrail = AIGuardrail(allowed_mcp_tools=config.allowed_mcp_tools)
         self.padding_guard = PaddingEvasionGuard()
 
     def analyze(self, request: RequestEnvelope) -> DecisionResult:
@@ -46,18 +70,20 @@ class EdgeWAF:
         if len(request.body) > self.config.max_body_bytes:
             request = replace(request, body=request.body[: self.config.max_body_bytes])
         if request.body:
-            ai_res = self.ai_guardrail.inspect_payload(request.body.decode("utf-8", errors="ignore"))
-            if ai_res.decision != "allow":
-                extra_signals.append(
-                    DetectionSignal(
-                        detector="ai_guardrail",
-                        score=ai_res.risk_score,
-                        confidence=ai_res.risk_score,
-                        reasons=tuple(f"ai_guardrail:{m.category}" for m in ai_res.matches),
-                        rule_ids=tuple(dict.fromkeys(m.rule_id for m in ai_res.matches)),
-                        metadata={"incomplete": ai_res.incomplete, "inspected_fields": ai_res.inspected_fields},
+            is_ai_route = _is_ai_or_mcp_request(request)
+            if is_ai_route or len(request.body) <= self.ai_guardrail.max_inspect_chars:
+                ai_res = self.ai_guardrail.inspect_payload(request.body.decode("utf-8", errors="ignore"))
+                if ai_res.decision != "allow":
+                    extra_signals.append(
+                        DetectionSignal(
+                            detector="ai_guardrail",
+                            score=ai_res.risk_score,
+                            confidence=ai_res.risk_score,
+                            reasons=tuple(f"ai_guardrail:{m.category}" for m in ai_res.matches),
+                            rule_ids=tuple(dict.fromkeys(m.rule_id for m in ai_res.matches)),
+                            metadata={"incomplete": ai_res.incomplete, "inspected_fields": ai_res.inspected_fields},
+                        )
                     )
-                )
         features = self.features.extract(request)
         if features.schema_version != self.config.feature_schema_version:
             raise ValueError(
