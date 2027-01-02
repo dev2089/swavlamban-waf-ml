@@ -137,13 +137,20 @@ class PaddingEvasionGuard:
         first_payload_offset: int | None = None
 
         offset = 0
+        prev_end = 0
+        carry_collapsed = ""
+        ws_collapse_re = re.compile(r"[ \t\r\n\x00]+")
         while offset < limit:
             end = min(limit, offset + self._chunk_bytes)
             window_text = raw[offset:end].decode("latin-1", errors="ignore")
+            fresh_text = raw[prev_end:end].decode("latin-1", errors="ignore")
+            prev_end = end
 
             if not padding_detected and _PADDING_RUN_RE.search(window_text):
                 padding_detected = True
 
+            collapsed_fresh = ws_collapse_re.sub(" ", fresh_text)
+            probe_text = (carry_collapsed + collapsed_fresh) if carry_collapsed else collapsed_fresh
             for rule_id, pattern in _DEEP_EXPLOIT_PATTERNS:
                 m = pattern.search(window_text)
                 if m is not None:
@@ -153,7 +160,15 @@ class PaddingEvasionGuard:
                     if rule_id not in seen_rules:
                         seen_rules.add(rule_id)
                         matched_rules.append(rule_id)
+                elif pattern.search(probe_text):
+                    if first_payload_offset is None or offset < first_payload_offset:
+                        first_payload_offset = offset
+                    if rule_id not in seen_rules:
+                        seen_rules.add(rule_id)
+                        matched_rules.append(rule_id)
 
+            # Retain last 512 chars of collapsed stream so split keywords across >512 spaces still match.
+            carry_collapsed = probe_text[-512:]
             if end >= limit:
                 break
             offset += step
