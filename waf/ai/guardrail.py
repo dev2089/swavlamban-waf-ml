@@ -239,6 +239,26 @@ class AIGuardrail:
                 if raw[0] in "{[":
                     try:
                         parsed = json.loads(raw)
+                    except RecursionError:
+                        incomplete = True
+                        inspected = 1
+                        matches.append(
+                            GuardrailMatch(
+                                rule_id="AI-LIMIT-DEPTH",
+                                category="incomplete_inspection_depth",
+                                severity="high",
+                                location="$.body",
+                                detail="JSON nesting triggered parser recursion limit; failing closed",
+                            )
+                        )
+                        return GuardrailResult(
+                            decision="block",
+                            blocked=True,
+                            risk_score=_HIGH_SEVERITY_SCORE,
+                            matches=tuple(matches),
+                            inspected_fields=inspected,
+                            incomplete=True,
+                        )
                     except (ValueError, TypeError):
                         parsed = None
                 if parsed is None:
