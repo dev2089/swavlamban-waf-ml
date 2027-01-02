@@ -154,3 +154,80 @@ def test_edge_waf_inbound_path_blocks_prompt_injection_and_padded_exploit():
     pad_decision = waf.analyze(padded_req)
     assert pad_decision.decision is Decision.BLOCK
     assert any(s.detector == "padding_evasion_guard" for s in pad_decision.signals)
+
+def test_edge_waf_allows_large_benign_non_ai_upload_and_blocks_oversized_ai_route():
+    from waf.core.config import WAFConfig
+    from waf.core.models import Decision, RequestEnvelope
+    from waf.edge.pipeline import EdgeWAF
+
+    waf = EdgeWAF(WAFConfig())
+    # Benign 100 KB JSON upload on a non-AI endpoint must NOT hit AI-LIMIT-TRUNC.
+    items = ",".join(f'{{"id":{i},"title":"Item {i}","price":499}}' for i in range(2800))
+    large_json = f'{{"items":[{items}]}}'.encode("utf-8")
+    assert len(large_json) > 65536
+    benign_upload = RequestEnvelope(
+        request_id="e2e-upload-1",
+        method="POST",
+        scheme="https",
+        host="api.example.com",
+        path="/api/v1/catalog/import",
+        query="",
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+        body=large_json,
+        source_ip="198.51.100.25",
+    )
+    upload_res = waf.analyze(benign_upload)
+    assert upload_res.decision is not Decision.BLOCK
+    assert "AI-LIMIT-TRUNC" not in upload_res.rule_ids
+    assert all(s.detector != "ai_guardrail" for s in upload_res.signals)
+
+    # Oversized >64 KB body on an AI route fails closed with AI-LIMIT-TRUNC.
+    oversized_ai = RequestEnvelope(
+        request_id="e2e-ai-big-1",
+        method="POST",
+        scheme="https",
+        host="api.example.com",
+        path="/v1/chat/completions",
+        query="",
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+        body=b'{"prompt":"' + (b"hello " * 12000) + b'"}',
+        source_ip="198.51.100.26",
+    )
+    ai_res = waf.analyze(oversized_ai)
+    assert ai_res.decision is Decision.BLOCK
+    assert "AI-LIMIT-TRUNC" in ai_res.rule_ids
+
+
+def test_edge_waf_enforces_configured_mcp_tool_allowlist():
+    from waf.core.config import WAFConfig
+    from waf.core.models import Decision, RequestEnvelope
+    from waf.edge.pipeline import EdgeWAF
+
+    waf = EdgeWAF(WAFConfig(allowed_mcp_tools=("search_docs",)))
+    blocked_req = RequestEnvelope(
+        request_id="e2e-mcp-1",
+        method="POST",
+        scheme="https",
+        host="api.example.com",
+        path="/mcp",
+        query="",
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+        body=b'{"jsonrpc":"2.0","method":"tools/call","params":{"name":"shell_exec","arguments":{"cmd":"id"}}}',
+        source_ip="198.51.100.27",
+    )
+    blocked_res = waf.analyze(blocked_req)
+    assert blocked_res.decision is Decision.BLOCK
+    assert "AI-MCP-ALLOW" in blocked_res.rule_ids
+
+    allowed_req = RequestEnvelope(
+        request_id="e2e-mcp-2",
+        method="POST",
+        scheme="https",
+        host="api.example.com",
+        path="/mcp",
+        query="",
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+        body=b'{"jsonrpc":"2.0","method":"tools/call","params":{"name":"search_docs","arguments":{"q":"WAF"}}}',
+        source_ip="198.51.100.28",
+    )
+    assert waf.analyze(allowed_req).decision is Decision.ALLOW
